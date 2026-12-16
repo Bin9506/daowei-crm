@@ -52,11 +52,11 @@ export async function notify(env, m) {
   } catch { return false; } // 唯一约束冲突＝已发过，忽略
 }
 
-/** 找某角色 key 下的启用账号（用于按岗位找人，如「待派单」通知主管） */
+/** 找某角色 key 下的启用账号（用于按岗位找人，如「待派单」通知主管）；含多角色 user_roles */
 async function usersByRole(env, roleKeys) {
   if (!roleKeys || !roleKeys.length) return [];
   const ph = roleKeys.map(() => "?").join(",");
-  return (await q(env.DB, `SELECT id,name,role FROM users WHERE active=1 AND role IN (${ph})`, ...roleKeys).all()).results || [];
+  return (await q(env.DB, `SELECT DISTINCT u.id,u.name,u.role FROM users u WHERE u.active=1 AND (u.role IN (${ph}) OR u.id IN (SELECT user_id FROM user_roles WHERE role_key IN (${ph})))`, ...roleKeys, ...roleKeys).all()).results || [];
 }
 
 const canSeeAllProjects = (me) => !!(me?.perms && me.perms["project.view_all"]);

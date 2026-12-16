@@ -36,14 +36,22 @@ const parseWf = (s) => { try { const w = JSON.parse(s); return Array.isArray(w.s
 export async function workflow(env) {
   return DEFAULT_WORKFLOW;
 }
+/** 可分配负责人：须为在职员工（employees.status='active'） */
+export async function isActiveEmployee(env, uid) {
+  if (!uid) return false;
+  const e = await env.DB.prepare("SELECT 1 x FROM employees WHERE user_id=? AND status='active'").bind(uid).first();
+  return !!e;
+}
 const stageName = (wf, key) => wf.stages.find((s) => s.key === key)?.name || key;
 const idxOf = (wf, key) => wf.stages.findIndex((s) => s.key === key);
 
 export async function loadProject(env, me, id, can) {
   const p = await env.DB.prepare(`SELECT p.*, c.name cname, c.phone cphone, c.owner_id cowner,
-      o.name owner_name, a.name assignee_name, cb.name created_name
+      o.name owner_name, eo.status owner_emp_status, a.name assignee_name, ea.status assignee_status, cb.name created_name
     FROM projects p JOIN customers c ON c.id=p.customer_id
-    LEFT JOIN users o ON o.id=p.owner_id LEFT JOIN users a ON a.id=p.assignee_id LEFT JOIN users cb ON cb.id=p.created_by
+    LEFT JOIN users o ON o.id=p.owner_id LEFT JOIN employees eo ON eo.user_id=p.owner_id
+    LEFT JOIN users a ON a.id=p.assignee_id LEFT JOIN employees ea ON ea.user_id=p.assignee_id
+    LEFT JOIN users cb ON cb.id=p.created_by
     WHERE p.id=?`).bind(id).first();
   if (!p) return null;
   let visible = can(me, "project.view_all") || p.owner_id === me.id || p.assignee_id === me.id || p.cowner === me.id || p.created_by === me.id;
@@ -120,7 +128,7 @@ export async function projectRoutes(ctx) {
     if (!name) return bad("请填项目名称");
     if (!addr) return bad("请填安装地址");
     if (!ownerId) return bad("请选择交付负责人");
-    if (!(await q("SELECT id FROM users WHERE id=? AND active=1", ownerId).first())) return bad("交付负责人不存在");
+    if (!(await isActiveEmployee(env, ownerId))) return bad("交付负责人不存在或已离职");
     const idem = String(req.headers.get("idem-key") || "").slice(0, 64);
     if (idem && (await q("SELECT id FROM projects WHERE idem_key=?", idem).first())) return json({ ok: true, duplicate: true, id: (await q("SELECT id FROM projects WHERE idem_key=?", idem).first()).id });
     const wf = await workflow(env);
@@ -192,7 +200,7 @@ export async function projectRoutes(ctx) {
     const b = await body(); const sets = [], args = [];
     const str = (k, col, max) => { if (b[k] !== undefined) { sets.push(`${col}=?`); args.push(String(b[k]).trim().slice(0, max) || null); } };
     str("name", "name", 40); str("install_address", "install_address", 120); str("ref_no", "ref_no", 40); str("due_date", "due_date", 10); str("handover_note", "handover_note", 500);
-    if (b.owner_id !== undefined) { const oid = Number(b.owner_id); if (!(await q("SELECT id FROM users WHERE id=? AND active=1", oid).first())) return bad("负责人不存在"); sets.push("owner_id=?"); args.push(oid); }
+    if (b.owner_id !== undefined) { const oid = Number(b.owner_id); if (!(await isActiveEmployee(env, oid))) return bad("负责人不存在或已离职"); sets.push("owner_id=?"); args.push(oid); }
     if (!sets.length) return bad("没有要修改的内容");
     sets.push("updated_at=?"); args.push(nowCN());
     await q(`UPDATE projects SET ${sets.join(",")} WHERE id=?`, ...args, pr.id).run();
@@ -242,7 +250,7 @@ export async function projectRoutes(ctx) {
     const last = ti === wf.stages.length - 1;
     const assignee = Number(b.assignee_id) || (last ? 0 : pr.owner_id || 0);
     if (!last && !assignee) return bad("请选择下一步负责人");
-    if (assignee && !(await q("SELECT id FROM users WHERE id=? AND active=1", assignee).first())) return bad("下一步负责人不存在");
+    if (assignee && !(await isActiveEmployee(env, assignee))) return bad("下一步负责人不存在或已离职");
     const now = nowCN(), note = String(b.note || "").trim().slice(0, 500), reason = String(b.reason || "").trim().slice(0, 200);
     const nextStep = String(b.next_step || "").trim().slice(0, 60) || stageName(wf, to);
     await q("UPDATE projects SET stage=?, assignee_id=?, next_step=?, updated_at=? WHERE id=?", to, last ? null : assignee, last ? null : nextStep, now, pr.id).run();
@@ -254,7 +262,7 @@ export async function projectRoutes(ctx) {
     const hwAssignee = Number(b.hw_assignee_id) || 0;
     let autoIssueId = 0;
     try {
-      if (forward && wf.stages[ti]?.role === "hw" && hwAssignee && (await q("SELECT id FROM users WHERE id=? AND active=1", hwAssignee).first())) {
+      if (forward && wf.stages[ti]?.role === "hw" && hwAssignee && (await isActiveEmployee(env, hwAssignee))) {
         const ir = await q(`INSERT INTO issues(project_id,type,descr,status,assignee_id,created_by,created_at,updated_at)
           VALUES(?,?,?,?,?,?,?,?)`, pr.id, "到货/五金", `待跟进到货/五金（${stageName(wf, to)}）`, "assigned", hwAssignee, me.id, now, now).run();
         autoIssueId = Number(ir.meta.last_row_id);

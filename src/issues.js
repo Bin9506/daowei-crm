@@ -46,7 +46,7 @@ export async function issueRoutes(ctx) {
     let assignee = 0;
     if (b.assignee_id) {
       assignee = Number(b.assignee_id);
-      const u = await q(DB, "SELECT id,name FROM users WHERE id=? AND active=1", assignee).first();
+      const u = await q(DB, "SELECT u.id,u.name FROM users u JOIN employees e ON e.user_id=u.id AND e.status='active' WHERE u.id=? AND u.active=1", assignee).first();
       if (!u) return bad("责任人不存在或已停用");
     }
     const status = assignee ? "assigned" : "pending";
@@ -123,7 +123,7 @@ export async function issueRoutes(ctx) {
     if (!can(me, "issue.assign")) return bad("当前角色没有「派单 / 转派」权限", 403);
     if (i.status === "closed") return bad("问题单已关闭，请先重开再转派");
     const aid = Number(b.assignee_id);
-    const u = await q(DB, "SELECT id,name FROM users WHERE id=? AND active=1", aid).first();
+    const u = await q(DB, "SELECT u.id,u.name FROM users u JOIN employees e ON e.user_id=u.id AND e.status='active' WHERE u.id=? AND u.active=1", aid).first();
     if (!u) return bad("责任人不存在或已停用");
     const parts = [];
     if (i.assignee_id && i.assignee_id !== aid) {

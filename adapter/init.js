@@ -48,6 +48,25 @@ export function ensureDatabase(db, { mode = "clean", baseDir }) {
   if (mode === "seed" && db.count("customers") === 0) db.exec(read("seed.sql"));
 
   if (db.count("users") === 0) createAccounts(db);
+
+  // 人事：确保每个账号都有员工档案 + 主角色（默认账号创建晚于迁移 004 时补回填）
+  if (db.tableExists("employees")) {
+    try {
+      db.raw.exec(`INSERT OR IGNORE INTO user_roles(user_id, role_key)
+        SELECT id, role FROM users WHERE role IS NOT NULL AND role <> ''`);
+      db.raw.exec(`INSERT OR IGNORE INTO employees(employee_no, name, user_id, position, status, created_at, updated_at)
+        SELECT 'E' || printf('%04d', u.id), u.name, u.id,
+          CASE u.role
+            WHEN 'owner' THEN '老板' WHEN 'manager' THEN '店长' WHEN 'sales' THEN '销售'
+            WHEN 'scheme' THEN '方案' WHEN 'detail' THEN '深化' WHEN 'hw' THEN '后端'
+            WHEN 'butler' THEN '管家' WHEN 'gm' THEN '总经理' WHEN 'admin' THEN '系统管理员'
+            ELSE COALESCE(NULLIF(u.role, ''), '') END,
+          CASE WHEN u.active = 1 THEN 'active' ELSE 'leave' END,
+          u.created_at, u.created_at
+        FROM users u
+        WHERE NOT EXISTS (SELECT 1 FROM employees e WHERE e.user_id = u.id)`);
+    } catch { /* 回填失败不影响启动 */ }
+  }
 }
 
 /**

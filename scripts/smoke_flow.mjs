@@ -22,7 +22,7 @@ const P = { scheme: "pw123456", detail: "pw123456", hw: "pw123456", butler: "pw1
 {
   const db = new DatabaseSync(path.join(tmp, "crm.db"));
   const b64 = b => b.toString("base64");
-  const add = (id, un, name, role, p) => { const s = crypto.randomBytes(16); db.prepare("INSERT INTO users(id,username,name,role,pass_hash,salt,must_change,active,created_at) VALUES(?,?,?,?,?,?,0,1,datetime('now'))").run(id, un, name, role, b64(crypto.pbkdf2Sync(p, s, 100000, 32, "sha256")), b64(s)); };
+  const add = (id, un, name, role, p) => { const s = crypto.randomBytes(16); db.prepare("INSERT INTO users(id,username,name,role,pass_hash,salt,must_change,active,created_at) VALUES(?,?,?,?,?,?,0,1,datetime('now'))").run(id, un, name, role, b64(crypto.pbkdf2Sync(p, s, 100000, 32, "sha256")), b64(s)); db.prepare("INSERT INTO employees(employee_no,name,user_id,position,status,created_at,updated_at) VALUES(?,?,?,?,?,datetime('now'),datetime('now'))").run('E'+String(id).padStart(4,'0'), name, id, role, 'active'); };
   add(71, "butler1", "管家", "butler", P.butler);
   add(72, "scheme1", "方案", "scheme", P.scheme);
   add(73, "detail1", "深化", "detail", P.detail);

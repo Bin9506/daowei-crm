@@ -29,6 +29,7 @@ const BUTLER_PW = "butler1234";
   const salt = crypto.randomBytes(16);
   db.prepare("INSERT INTO users(id,username,name,role,pass_hash,salt,must_change,active,created_at) VALUES(70,'butler1','管家小武','butler',?,?,0,1,datetime('now'))").run(b64(crypto.pbkdf2Sync(BUTLER_PW, salt, 100000, 32, "sha256")), b64(salt));
   // butler 角色默认继承 sales；补交付权限
+  db.prepare("INSERT INTO employees(employee_no,name,user_id,position,status,created_at,updated_at) VALUES('E0070','管家小武',70,'管家','active',datetime('now'),datetime('now'))").run();
   db.prepare("INSERT INTO settings(k,v) VALUES('role_overrides',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").run(JSON.stringify({
     butler: { "cust.view_all": 0, "cust.create": 1, "cust.edit": 1, "project.view_all": 1, "project.create": 1, "project.edit": 1, "project.advance": 1, "project.drawing": 1, "issue.assign": 0, "issue.handle": 1, "issue.review": 1, "issue.close": 1 }
   }));

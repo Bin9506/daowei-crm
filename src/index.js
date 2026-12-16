@@ -44,6 +44,7 @@ function yoyRange(from, to) {
 import { projectRoutes, ROLE_PRESETS } from "./projects.js";
 import { issueRoutes } from "./issues.js";
 import { messageRoutes } from "./messaging.js";
+import { hrRoutes } from "./hr.js";
 const nowCN = () => new Date(Date.now() + 8 * 3600e3).toISOString().replace("Z", "+08:00").slice(0, 19) + "+08:00";
 const dayCN = (d = 0) => new Date(Date.now() + 8 * 3600e3 - d * 86400e3).toISOString().slice(0, 10);
 const json = (o, status = 200, headers = {}) => {
@@ -114,11 +115,19 @@ async function auth(req, env) {
     "SELECT u.id,u.username,u.name,u.role,u.must_change FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires_at>? AND u.active=1",
     t, nowCN());
   if (!u) return null;
-  const role = roleOf(u);
-  const roles = await loadRoles(env);
-  const def = roles[role];
-  const perms = def ? def.perms : normPerms(DEFAULT_PERMS.sales, null);
-  return { ...u, role, perms, see_all: perms["cust.view_all"] ? 1 : 0, dele: perms["cust.del"] ? 1 : 0 };
+  const primary = roleOf(u);
+  // 多角色：user_roles 存全部角色（无记录时回退 users.role 单角色）；权限取并集，rank 取最高
+  let keys = [];
+  try { keys = (await all(env, "SELECT role_key FROM user_roles WHERE user_id=?", u.id)).map(r => r.role_key); } catch { keys = []; }
+  if (!keys.length) keys = [primary];
+  if (!keys.includes(primary)) keys.unshift(primary);
+  const rolesMap = await loadRoles(env);
+  const perms = {};
+  for (const k of PERM_KEYS) perms[k] = 0;
+  for (const k of keys) { const d = rolesMap[k]; if (d && d.perms) for (const p of PERM_KEYS) if (d.perms[p]) perms[p] = 1; }
+  if (keys.some(k => PERM_LOCKED.includes(k))) for (const p of PERM_KEYS) perms[p] = 1;
+  const rank = Math.max(0, ...keys.map(k => rankOf(rolesMap, k)));
+  return { ...u, role: primary, roles: keys, rank, perms, see_all: perms["cust.view_all"] ? 1 : 0, dele: perms["cust.del"] ? 1 : 0 };
 }
 
 async function audit(env, actor, entity, entityId, action, from, to, reason) {
@@ -137,8 +146,9 @@ const ADMINS = ["owner", "admin"];                     // 管人、改设置、�
 //   isBoss    —— 业务最高权限（管人、管业务、规则），但不碰运维
 //   isSysAdmin —— 系统运维（备份/恢复/清空数据/门店外观/数据库维护），仅 admin 账号
 // 备份、清空、门店外观等系统级功能一律用 isSysAdmin，不用 role 字符串散散写死。
-const isBoss = (me) => me?.role === "owner";
-const isSysAdmin = (me) => me?.role === "admin";
+const hasRole = (me, k) => !!(me && (me.role === k || (Array.isArray(me.roles) && me.roles.includes(k))));
+const isBoss = (me) => hasRole(me, "owner");
+const isSysAdmin = (me) => hasRole(me, "admin");
 const CUSTOM_PREFIX = "r:";                       // users.username 前缀标记自定义角色账号
 const parseAlias = (un) => {
   const s = String(un || "");
@@ -269,6 +279,21 @@ const bossId = async (env) => {
   return u ? u.id : null;
 };
 const canTouch = (me, target) => (rankOf(null, target?.role) < rankOf(null, me.role));
+/** 账号的最高角色等级（多角色取最高；无 user_roles 时回退 users.role） */
+async function userRank(env, uid, fallbackRole) {
+  try {
+    const ks = (await all(env, "SELECT role_key FROM user_roles WHERE user_id=?", uid)).map(r => r.role_key);
+    const list = ks.length ? ks : [fallbackRole];
+    return Math.max(0, ...list.map(k => rankOf(null, k)));
+  } catch { return rankOf(null, fallbackRole); }
+}
+const meRank = (me) => Math.max(0, ...((me && (me.roles && me.roles.length ? me.roles : [me.role])) || []).map(k => rankOf(null, k)));
+/** 可分配负责人：在职员工（employees.status='active' 且关联账号存在） */
+async function isActiveEmployee(env, uid) {
+  if (!uid) return false;
+  const e = await one(env, "SELECT 1 x FROM employees WHERE user_id=? AND status='active'", uid);
+  return !!e;
+}
 
 async function recalc(env, cid) {
   const q = await one(env, "SELECT COALESCE(SUM(amount),0) v FROM quotes WHERE customer_id=?", cid);
@@ -385,6 +410,8 @@ async function api(req, env, url) {
     // 自定义角色账号在库里存成 r:<roleKey>|<账号>，登录时用账号名或全名都能登
     const u = await one(env, "SELECT * FROM users WHERE (username=? OR username LIKE ?) AND active=1", un, CUSTOM_PREFIX + "%|" + un);
     if (!u) return bad("账号或密码不对", 401);
+    // 未开通账号的员工（账号壳：pass_hash/salt 为空）不能登录
+    if (!u.pass_hash || !u.salt) return bad("账号或密码不对", 401);
     if ((await hashPw(password || "", u.salt)) !== u.pass_hash) return bad("账号或密码不对", 401);
     const token = newToken();
     await run(env, "INSERT INTO sessions(token,user_id,expires_at) VALUES(?,?,?)", token, u.id,
@@ -407,6 +434,8 @@ async function api(req, env, url) {
   if (isr) return isr;
   const msg = await messageRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, loadRoles });
   if (msg) return msg;
+  const hr = await hrRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, loadRoles, rankOf, isSysAdmin });
+  if (hr) return hr;
 
   if (p === "/logout" && m === "POST") {
     await run(env, "DELETE FROM sessions WHERE token=?", cookie(req, "sid"));
@@ -419,7 +448,7 @@ async function api(req, env, url) {
     return json({ user: { ...me }, stages: STAGES, channels, brand, pools: POOLS, roles: names,
       workflow: (await projectRoutes({ req, env, url, p: "/workflow", m: "GET", me, can, json, bad })).workflow,
       roles_meta: Object.values(roles).filter(r => r.key !== "admin").map(r => ({ ...r, nperm: permCount(r), locked: PERM_LOCKED.includes(r.key), builtin: BUILTIN_ROLES.includes(r.key) })),
-      perm_def: PERM_DEF, my_perms: me.perms, my_rank: rankOf(roles, me.role), builtin: BUILTIN_ROLES });
+      perm_def: PERM_DEF, my_perms: me.perms, my_rank: (me.rank != null ? me.rank : rankOf(roles, me.role)), builtin: BUILTIN_ROLES });
   }
 
   if (p === "/me/password" && m === "POST") {
@@ -471,6 +500,7 @@ async function api(req, env, url) {
       if (dup) return bad(`撞单：${dup.name}（${dup.owner_name || "未分配"}）已登记`, 409, { dup: { id: dup.id, name: dup.name, owner: dup.owner_name } });
     }
     const ownerId = isSales(me) ? me.id : (b.owner_id || (me.role === "admin" ? await bossId(env) : me.id));
+    if (ownerId && Number(ownerId) !== me.id && !(await isActiveEmployee(env, Number(ownerId)))) return bad("负责人须为在职员工");
     const stage = STAGES.includes(b.stage) ? b.stage : "新增客户";
     const r = await run(env,
       `INSERT INTO customers(code,name,phone,phone_norm,address,channel,stage,stage_rank,max_rank,pool,owner_id,created_at,last_follow_at,next_follow_at,quote_amount,deal_amount,paid_amount,tags,note,updated_at,
@@ -492,6 +522,7 @@ async function api(req, env, url) {
     const list = Array.isArray(b.rows) ? b.rows.slice(0, 500) : [];
     if (!list.length) return bad("没有可导入的数据");
     const ownerId = isSales(me) ? me.id : (b.owner_id || (me.role === "admin" ? await bossId(env) : me.id));
+    if (ownerId && Number(ownerId) !== me.id && !(await isActiveEmployee(env, Number(ownerId)))) return bad("负责人须为在职员工");
     const seen = new Set();
     const out = { ok: 0, dup: 0, fail: 0, errors: [] };
     const note = (msg) => { if (out.errors.length < 30) out.errors.push(msg); };
@@ -604,7 +635,7 @@ async function api(req, env, url) {
     if (!c) return bad("客户不存在或已在回收站", 404);
     if (kind === "assign") {
       if (!can(me, "cust.assign")) return bad("当前角色没有「改负责人」权限", 403);
-      const u = await one(env, "SELECT id,name FROM users WHERE id=? AND active=1", b.owner_id);
+      const u = await one(env, "SELECT u.id,u.name FROM users u JOIN employees e ON e.user_id=u.id AND e.status='active' WHERE u.id=? AND u.active=1", b.owner_id);
       if (!u) return bad("负责人不存在");
       await run(env, "UPDATE customers SET owner_id=?,updated_at=? WHERE id=?", u.id, nowCN(), id);
       await audit(env, me, "customer", id, "assign", c.owner_id, u.id, b.reason || "");
@@ -854,7 +885,7 @@ async function api(req, env, url) {
     const [channels, brand] = await Promise.all([loadChannels(env), brandOf(env)]);
     return json({ user: { ...me }, stages: STAGES, channels, brand, pools: POOLS, roles: names,
       roles_meta: Object.values(roles).filter(r => r.key !== "admin").map(r => ({ ...r, nperm: permCount(r), locked: PERM_LOCKED.includes(r.key), builtin: BUILTIN_ROLES.includes(r.key) })),
-      perm_def: PERM_DEF, my_perms: me.perms, my_rank: rankOf(roles, me.role), builtin: BUILTIN_ROLES, dash });
+      perm_def: PERM_DEF, my_perms: me.perms, my_rank: (me.rank != null ? me.rank : rankOf(roles, me.role)), builtin: BUILTIN_ROLES, dash });
   }
 
   /* 系统设置：销售目标 / 公海规则 */
@@ -921,7 +952,7 @@ async function api(req, env, url) {
     const rows = await all(env, sql, ...a);
     const canClaim = can(me, "cust.claim") || can(me, "cust.assign");
     // 保有量：每人当前正常客户数，供分配时参考
-    const load = await all(env, "SELECT u.id,u.name,COUNT(c.id) n FROM users u LEFT JOIN customers c ON c.owner_id=u.id AND c.pool='正常' AND c.deleted_at IS NULL WHERE u.active=1 GROUP BY u.id ORDER BY n ASC");
+    const load = await all(env, "SELECT u.id,u.name,COUNT(c.id) n FROM users u JOIN employees e ON e.user_id=u.id AND e.status='active' LEFT JOIN customers c ON c.owner_id=u.id AND c.pool='正常' AND c.deleted_at IS NULL WHERE u.active=1 GROUP BY u.id ORDER BY n ASC");
     // 快进蓄水池的：正常池里 N 天内没跟进（已过一半天数就提醒）
     const dueCut = dayCN(Math.floor(warnDays / 2));
     const due = await all(env, `SELECT c.id,c.name,c.community,c.stage,c.next_follow_at,c.last_follow_at,c.created_at,u.name owner_name,
@@ -953,7 +984,7 @@ async function api(req, env, url) {
     if (target === "assign") {
       if (!can(me, "cust.assign")) return bad("当前角色没有「分配客户」权限", 403);
       const uid = Number(b.owner_id);
-      const u = await one(env, "SELECT id,name FROM users WHERE id=? AND active=1", uid);
+      const u = await one(env, "SELECT u.id,u.name FROM users u JOIN employees e ON e.user_id=u.id AND e.status='active' WHERE u.id=? AND u.active=1", uid);
       if (!u) return bad("选的人不存在或已停用");
       await run(env, "UPDATE customers SET owner_id=?,pool='正常',updated_at=?,next_follow_at=? WHERE id=?", uid, nowCN(), dayCN(1), id);
       await audit(env, me, "customer", id, "assign", c.owner_id, uid, `从蓄水池分配给${u.name}`);
@@ -1082,7 +1113,7 @@ async function api(req, env, url) {
       return json({ ok: true, role: roles[key] });
     }
     if (BUILTIN_ROLES.includes(key)) return bad("内置角色不能删除，可以改它的权限", 403);
-    const used = await one(env, "SELECT COUNT(*) n FROM users WHERE role=? OR (role='manager' AND username LIKE ?)", key, CUSTOM_PREFIX + key + "|%");
+    const used = await one(env, "SELECT COUNT(*) n FROM users WHERE role=? OR (role='manager' AND username LIKE ?) OR id IN (SELECT user_id FROM user_roles WHERE role_key=?)", key, CUSTOM_PREFIX + key + "|%", key);
     if (used.n) return bad(`还有 ${used.n} 个账号在用这个角色，请先改掉他们的角色`, 400);
     const nm = roles[key].name;
     delete roles[key];
@@ -1095,7 +1126,7 @@ async function api(req, env, url) {
   if (p === "/users" && m === "GET") {
     const rows = await all(env, `SELECT u.id,u.username,u.name,u.role,u.active,u.must_change,u.last_login,u.created_at,
       (SELECT COUNT(*) FROM customers c WHERE c.owner_id=u.id AND c.deleted_at IS NULL) cust_n
-      FROM users u WHERE u.username<>'admin' ORDER BY u.id`);
+      FROM users u WHERE u.username<>'admin' AND u.pass_hash IS NOT NULL ORDER BY u.id`);
     const full = can(me, "user.manage");
     return json({ rows: rows.map(r => {
       const a = parseAlias(r.username);
@@ -1116,7 +1147,7 @@ async function api(req, env, url) {
     if (String(b.password).length < 6) return bad("密码至少 6 位");
     // 不能建系统管理员；也不能建权限不低于自己的角色（防止店长等提权成老板）
     if (b.role === "admin") return bad("系统管理员账号只能由运维创建", 403);
-    if (rankOf(roles, b.role) >= rankOf(roles, me.role)) return bad("不能创建权限不低于自己的账号", 403);
+    if (rankOf(roles, b.role) >= meRank(me)) return bad("不能创建权限不低于自己的账号", 403);
     // 自定义角色直接落真实 role key（users.role 已无 CHECK 约束），账号名原样保存
     const dbRole = b.role;
     const dbName = String(b.username).trim();
@@ -1133,6 +1164,16 @@ async function api(req, env, url) {
       throw e;
     }
     await audit(env, me, "user", newId, "create", "", dbName, "");
+    // 人事 1:1：建账号同时补员工档案 + 主角色进 user_roles
+    try {
+      const mx = await one(env, "SELECT COALESCE(MAX(CAST(substr(employee_no,2) AS INTEGER)),0) m FROM employees WHERE employee_no LIKE 'E%'");
+      let n = (Number(mx?.m) || 0) + 1; let empNo = "E" + String(n).padStart(4, "0");
+      while (await one(env, "SELECT 1 x FROM employees WHERE employee_no=?", empNo)) { n++; empNo = "E" + String(n).padStart(4, "0"); }
+      const posName = (roles[b.role] && roles[b.role].name) || b.role;
+      await run(env, "INSERT OR IGNORE INTO employees(employee_no,name,user_id,position,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+        empNo, String(b.name).trim(), newId, posName, "active", nowCN(), nowCN());
+    } catch { }
+    try { await run(env, "INSERT OR IGNORE INTO user_roles(user_id,role_key) VALUES(?,?)", newId, dbRole); } catch { }
     return json({ ok: true, id: newId });
   }
   let um = p.match(/^\/users\/(\d+)$/);
@@ -1142,7 +1183,7 @@ async function api(req, env, url) {
     if (!u) return bad("账号不存在", 404);
     if (id === me.id) return bad("不能改自己，请用「改我的密码」");
     if (u.username === "admin") return bad("系统管理员账号只能在数据库里维护", 403);
-    if (!canTouch(me, u)) return bad("不能修改权限不低于自己的账号", 403);
+    if (!((await userRank(env, id, u.role)) < meRank(me))) return bad("不能修改权限不低于自己的账号", 403);
 
     if (m === "PATCH") {
       if (!can(me, "user.manage")) return bad("无权修改该账号", 403);
@@ -1152,21 +1193,31 @@ async function api(req, env, url) {
         const rcv = Number(b.owner_id) || 0;
         if (rcv) {
           const to = await one(env, "SELECT id,name FROM users WHERE id=? AND active=1", rcv);
-          if (!to) return bad("接收人不存在或已停用");
+          if (!to || !(await isActiveEmployee(env, rcv))) return bad("接收人不存在或已停用（须为在职员工）");
           moved = (await one(env, "SELECT COUNT(*) n FROM customers WHERE owner_id=? AND deleted_at IS NULL", id)).n;
           if (moved) await run(env, "UPDATE customers SET owner_id=?,updated_at=? WHERE owner_id=? AND deleted_at IS NULL", rcv, nowCN(), id);
           await audit(env, me, "customer", 0, "assign", u.name, to.name, `交接 ${moved} 户`);
         }
       }
       const sets = [], args = [];
+      let newRoles = null;
       if (b.name != null && String(b.name).trim()) { sets.push("name=?"); args.push(String(b.name).trim()); }
-      if (b.role && b.role !== roleOf(u)) {
+      if (Array.isArray(b.roles)) {
+        const roles = await loadRoles(env);
+        const keys = [...new Set(b.roles.map(x => String(x)).filter(k => roles[k]))];
+        for (const k of keys) {
+          if (k === "admin" && !isSysAdmin(me)) return bad("系统管理员只能由运维授予", 403);
+          if (!isSysAdmin(me) && rankOf(roles, k) >= meRank(me)) return bad("不能授予权限不低于自己的角色", 403);
+        }
+        newRoles = keys;
+      } else if (b.role && b.role !== roleOf(u)) {
         const roles = await loadRoles(env);
         if (!roles[b.role]) return bad("角色不合法");
         if (b.role === "admin") return bad("系统管理员只能由运维授予", 403);
         // 不能把人改成权限不低于自己的角色（防止提权）
-        if (rankOf(roles, b.role) >= rankOf(roles, me.role)) return bad("不能把账号改成权限不低于自己的角色", 403);
+        if (rankOf(roles, b.role) >= meRank(me)) return bad("不能把账号改成权限不低于自己的角色", 403);
         sets.push("role=?"); args.push(b.role);
+        newRoles = [b.role];
         // 老方案账号名带 r:<role>| 前缀，改角色时顺手还原成纯账号名
         const cur = parseAlias(u.username);
         if (cur) { sets.push("username=?"); args.push(cur.login); }
@@ -1181,35 +1232,49 @@ async function api(req, env, url) {
         sets.push("salt=?", "pass_hash=?", "must_change=0");
         args.push(salt, await hashPw(String(b.password), salt));
       }
-      if (!sets.length && !moved) return bad("没有要修改的内容");
+      if (!sets.length && !moved && !newRoles) return bad("没有要修改的内容");
       if (sets.length) {
         args.push(id);
         await run(env, `UPDATE users SET ${sets.join(",")} WHERE id=?`, ...args);
         if (b.active != null && !Number(b.active)) await run(env, "DELETE FROM sessions WHERE user_id=?", id);
         if (b.password) await run(env, "DELETE FROM sessions WHERE user_id=?", id);
       }
+      if (newRoles) {
+        await run(env, "DELETE FROM user_roles WHERE user_id=?", id);
+        for (const k of newRoles) await run(env, "INSERT OR IGNORE INTO user_roles(user_id,role_key) VALUES(?,?)", id, k);
+        if (Array.isArray(b.roles)) await run(env, "UPDATE users SET role=? WHERE id=?", newRoles[0] || "", id);
+      }
+      // 人事档案同步：姓名 / 停用→leave / 启用→active
+      try {
+        if (b.name != null && String(b.name).trim()) await run(env, "UPDATE employees SET name=?, updated_at=? WHERE user_id=?", String(b.name).trim(), nowCN(), id);
+        if (b.active != null && Number(b.active) !== Number(u.active)) {
+          const st = Number(b.active) ? "active" : "leave";
+          await run(env, "UPDATE employees SET status=?, updated_at=? WHERE user_id=? AND status<>'resigned'", st, nowCN(), id);
+        }
+      } catch { }
       if (moved) await audit(env, me, "user", id, "handover", u.name, `转出 ${moved} 户`, "账号交接");
       if (sets.length) await audit(env, me, "user", id, "edit", u.role + "/" + u.name,
         [b.name, b.role, b.active == null ? "" : (Number(b.active) ? "启用" : "停用"), b.password ? "重置密码" : ""].filter(Boolean).join("/"), "");
       return json({ ok: true, moved });
     }
 
-    // DELETE：有客户的先转给操作人，避免孤儿单
+    // 归档/离职（不再物理删除账号）：名下有客户的先转给操作人；保留账号与历史，仅停用
     if (!can(me, "user.manage")) return bad("当前角色没有「人员管理」权限", 403);
     const b = await body().catch(() => ({}));
     const rcv = Number((b && b.owner_id) || 0);
     let to = { id: me.id, name: me.name };
     if (rcv && rcv !== id) {
       const r2 = await one(env, "SELECT id,name FROM users WHERE id=? AND active=1", rcv);
-      if (!r2) return bad("接收人不存在或已停用");
+      if (!r2 || !(await isActiveEmployee(env, rcv))) return bad("接收人不存在或已停用（须为在职员工）");
       to = r2;
     }
     const cnt = (await one(env, "SELECT COUNT(*) n FROM customers WHERE owner_id=? AND deleted_at IS NULL", id)).n;
     await run(env, "UPDATE customers SET owner_id=?,updated_at=? WHERE owner_id=? AND deleted_at IS NULL", to.id, nowCN(), id);
+    await run(env, "UPDATE users SET active=0 WHERE id=?", id);
     await run(env, "DELETE FROM sessions WHERE user_id=?", id);
-    await run(env, "DELETE FROM users WHERE id=?", id);
-    await audit(env, me, "user", id, "delete", u.username + "/" + u.name,
-      cnt ? `名下 ${cnt} 户转给 ${to.name}` : "", "删除账号");
+    try { await run(env, "UPDATE employees SET status='resigned', leave_date=COALESCE(leave_date,?), updated_at=? WHERE user_id=?", nowCN().slice(0, 10), nowCN(), id); } catch { }
+    await audit(env, me, "user", id, "archive", u.username + "/" + u.name,
+      cnt ? `名下 ${cnt} 户转给 ${to.name}` : "", "离职归档（保留账号与历史）");
     return json({ ok: true, moved: cnt, to: to.name });
   }
 

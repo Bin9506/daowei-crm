@@ -45,4 +45,5 @@ jobs:
       - run: node scripts/smoke_issues.mjs
       - run: node scripts/smoke_messaging.mjs
       - run: node scripts/smoke_flow.mjs
+      - run: node scripts/smoke_hr.mjs
       - run: node scripts/verify_perms.mjs

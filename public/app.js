@@ -509,11 +509,13 @@ async function viewStats(v){
 async function viewAdmin(v){
   v.innerHTML = '<p class="hint">加载中…</p>';
   const canUser = hasPerm('user.manage'), canRole = hasPerm('role.manage'), canLog = hasPerm('audit.view');
-  const [u, a, tr] = await Promise.all([
+  const [u, a, tr, emp] = await Promise.all([
     canUser ? api('/users') : Promise.resolve({ rows: [] }),
     canLog ? api('/audit') : Promise.resolve({ rows: [], total: 0, actions: [], actors: [] }),
-    api('/trash').catch(() => ({ rows: [], total: 0, batches: [], days: 30, live: {} }))
+    api('/trash').catch(() => ({ rows: [], total: 0, batches: [], days: 30, live: {} })),
+    canUser ? api('/employees') : Promise.resolve({ rows: [] })
   ]);
+  S.cache.employees = emp.rows || [];
   let st = {};
   if (canUser || canRole) { try { st = (await api('/settings')).rows || {}; } catch (e) { } }
   S.cache.admUsers = u.rows || [];
@@ -623,8 +625,28 @@ ${isAdminAcc ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;
   <button class="sm ghost" onclick="admLogClear()">清空筛选</button><button class="sm ghost" onclick="dlAudit()">导出 CSV</button></div>
   <div class="logwrap" id="logBox" style="margin-top:10px">${logRowsHtml(a.rows || [])}</div></div>` : '';
 
+  const hrCard = canUser ? `<div class="card"><h3>员工档案 <span class="hint" style="font-weight:400">${(S.cache.employees||[]).length} 人 · 在职员工可选为负责人</span></h3>
+    <div style="margin-bottom:10px"><button class="sm pri" onclick="empEdit()">＋ 新增员工</button></div>
+    <div class="logwrap"><table class="mob"><thead><tr><th>工号</th><th>姓名</th><th>部门</th><th>岗位</th><th>直属负责人</th><th>状态</th><th>账号</th><th>角色</th><th>操作</th></tr></thead><tbody>
+    ${(S.cache.employees||[]).map(e=>`<tr>
+      <td data-l="工号">${esc(e.employee_no)}</td>
+      <td data-l="姓名"><b>${esc(e.name)}</b></td>
+      <td data-l="部门">${esc(e.department||'—')}</td>
+      <td data-l="岗位">${esc(e.position||'—')}</td>
+      <td data-l="直属负责人">${esc(e.manager_name||'—')}</td>
+      <td data-l="状态">${e.status==='active'?'在职':e.status==='leave'?'停用':'<span style="color:var(--bad)">离职</span>'}</td>
+      <td data-l="账号">${e.has_account?esc(e.username):'<span class="hint">未开通</span>'}</td>
+      <td data-l="角色">${(e.roles||[]).map(k=>esc(S.roles[k]||k)).join('、')||'—'}</td>
+      <td data-l="操作"><span style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="sm" onclick="empEdit(${e.id})">编辑</button>
+        <button class="sm" onclick="empAccount(${e.id})">${e.has_account?'账号/角色':'开通账号'}</button>
+        ${e.status==='active'?`<button class="sm danger" onclick="empSetStatus(${e.id},'resigned')">离职</button>`:`<button class="sm" onclick="empSetStatus(${e.id},'active')">复职</button>`}
+      </span></td></tr>`).join('') || '<tr><td colspan="9" class="hint">还没有员工档案</td></tr>'}
+    </tbody></table></div></div>` : '';
+
   const ADM_TABS = [
     ['shop', '门店设置', brandCard],
+    ['hr', '人事档案', hrCard],
     ['people', '人员与权限', people + roleCard],
     ['rules', '业务规则', rulesCard],
     ['data', '数据与备份', dataCard + trashCard + dangerCard],
@@ -797,7 +819,7 @@ body = custProjCard(c) + `
   if($('#modal')) $('#modal').scrollTop = 0;
   if(t==='overview' && isMgr){
     try{
-      const u = await api('/users');
+      const u = await api('/assignees');
       const sel = $('#sOwner');
       if(sel) sel.innerHTML = '<option value="">—</option>' + u.rows.map(x=>`<option value="${x.id}" ${x.id===c.owner_id?'selected':''}>${esc(x.name)}</option>`).join('');
     }catch(e){}
@@ -1519,8 +1541,8 @@ async function importGo() {
 }
 
 /* ================= 交付项目 ================= */
-const projUsers = async () => { if(!S.cache.projUsers){ try{ S.cache.projUsers = (await api('/users')).rows.filter(u=>u.active); }catch(e){ S.cache.projUsers = []; } } return S.cache.projUsers; };
-const userSel = (id, sel, roles) => { const us = S.cache.projUsers||[]; const fit = roles ? us.filter(u=>roles.includes(u.role)) : us; const list = fit.length ? fit : us;
+const projUsers = async () => { if(!S.cache.projUsers){ try{ S.cache.projUsers = (await api('/assignees')).rows; }catch(e){ S.cache.projUsers = []; } } return S.cache.projUsers; };
+const userSel = (id, sel, roles) => { const us = S.cache.projUsers||[]; const fit = roles ? us.filter(u=>(u.roles||[]).some(r=>roles.includes(r))) : us; const list = fit.length ? fit : us;
   return `<select id="${id}">${list.map(u=>`<option value="${u.id}" ${u.id===sel?'selected':''}>${esc(u.name)}</option>`).join('')}</select>`; };
 const projStage = (wf,k) => (wf&&wf.stages||[]).find(s=>s.key===k)?.name || k;
 
@@ -1573,7 +1595,7 @@ async function projTab(t){
       <button class="ghost" style="flex:0 0 auto;width:36px;height:36px;padding:0;border-radius:9px;color:var(--mut);font-size:16px;line-height:1" onclick="closeModal()">✕</button>
     </div>
     <div class="steps">${st.map((s,i)=>`<div class="st ${i<ci?'done':i===ci?'cur':''}"><i>${i<ci?'✓':i+1}</i>${esc(s.name)}</div>`).join('')}</div>
-    <p class="hint" style="margin:6px 0 0;line-height:1.7">负责人 ${esc(p.owner_name||'—')} · 下一步 ${esc(p.next_step||'—')}${p.assignee_name?' · '+esc(p.assignee_name):''}${p.due_date?' · 约定交付 '+esc(p.due_date):''}</p>
+    <p class="hint" style="margin:6px 0 0;line-height:1.7">负责人 ${esc(p.owner_name||'—')}${p.owner_emp_status==='resigned'?'（已离职）':p.owner_emp_status==='leave'?'（已停用）':''} · 下一步 ${esc(p.next_step||'—')}${p.assignee_name?' · '+esc(p.assignee_name)+(p.assignee_status==='resigned'?'（已离职）':p.assignee_status==='leave'?'（已停用）':''):''}${p.due_date?' · 约定交付 '+esc(p.due_date):''}</p>
     <div class="ctabs">${[['info','交接资料'],['log','进度记录',d.nodes.length],['draw','确认图纸',d.attachments.length],['issue','问题单',d.issues.length],['accept','验收',d.acceptances?d.acceptances.length:0]].map(([k,n,c])=>`<button class="${t===k?'on':''}" onclick="projTab('${k}')">${n}${c?`<i>${c}</i>`:''}</button>`).join('')}</div>
   </div>`;
   let body = '';
@@ -1808,4 +1830,51 @@ async function renderWorkbench(){
   };
   const blocks = rec.order.map(k=>pool[k]).filter(Boolean).join('');
   return blocks ? `<div class="card" style="margin-top:12px"><h3>我的待办 <span class="hint" style="font-weight:400">轮到你的活，办完自动消失</span></h3><div class="todo-grid">${blocks}</div></div>` : '';
+}
+
+/* ================= 人事档案 ================= */
+function empList(){ return S.cache.employees||[]; }
+function empEdit(id){
+  const e = id ? empList().find(x=>x.id===id) : null;
+  const mgrOpts = empList().filter(x=>!e||x.id!==e.id).map(x=>`<option value="${x.id}" ${e&&e.manager_id===x.id?'selected':''}>${esc(x.name)}（${esc(x.employee_no)}）</option>`).join('');
+  openModal(`<div class="mhead"><h3>${e?'编辑员工':'新增员工'}</h3></div>
+    <div class="row"><div><label>姓名 *</label><input id="emName" value="${e?esc(e.name):''}"></div>
+    <div><label>工号（留空自动生成）</label><input id="emNo" value="${e?esc(e.employee_no):''}" ${e?'disabled':''}></div></div>
+    <div class="row"><div><label>部门</label><input id="emDept" value="${e?esc(e.department||''):''}" placeholder="如 销售部"></div>
+    <div><label>岗位（多个用逗号分隔）</label><input id="emPos" value="${e?esc(e.position||''):''}" placeholder="如 销售,方案"></div></div>
+    <div class="row"><div><label>直属负责人</label><select id="emMgr"><option value="">无</option>${mgrOpts}</select></div>
+    <div><label>入职日期</label><input id="emHire" type="date" value="${e?esc(e.hire_date||''):''}"></div>
+    <div><label>电话</label><input id="emPhone" value="${e?esc(e.phone||''):''}"></div></div>
+    <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="empSave(${id||0})">保存</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
+}
+async function empSave(id){
+  const body = { name:$('#emName').value.trim(), department:$('#emDept').value.trim(), position:$('#emPos').value.trim(), manager_id:Number($('#emMgr').value)||0, hire_date:$('#emHire').value, phone:$('#emPhone').value.trim() };
+  try{
+    if(id) await api('/employees/'+id,{method:'PATCH',body:JSON.stringify(body)});
+    else { const no=$('#emNo').value.trim(); if(no) body.employee_no=no; await api('/employees',{method:'POST',body:JSON.stringify(body)}); }
+    toast('已保存','ok'); closeModal(); viewAdmin($('#view'));
+  }catch(e){ toast(e.message,'bad'); }
+}
+async function empAccount(id){
+  const e = empList().find(x=>x.id===id); if(!e) return;
+  const roles = S.rolesMeta||[]; const cur = new Set(e.roles||[]);
+  openModal(`<div class="mhead"><h3>${e.has_account?'账号与角色':'开通账号'} · ${esc(e.name)}</h3></div>
+    ${e.has_account?'':`<label>登录账号 *</label><input id="eaUser" placeholder="拼音，如 zhaoliu" autocapitalize="none">`}
+    <label>${e.has_account?'重置密码（留空不改）':'初始密码 *'}</label><input id="eaPw" placeholder="至少 6 位">
+    <label style="margin-top:10px">系统角色（可多选）</label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${roles.map(r=>`<label class="tag" style="cursor:pointer"><input type="checkbox" class="eaRole" value="${r.key}" ${cur.has(r.key)?'checked':''} style="width:auto;margin-right:4px">${esc(r.name)}</label>`).join('')}</div>
+    <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="empAccountSave(${id})">保存</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
+}
+async function empAccountSave(id){
+  const e = empList().find(x=>x.id===id); if(!e) return;
+  const body = { roles: [...document.querySelectorAll('.eaRole:checked')].map(x=>x.value) };
+  const pw = $('#eaPw').value; if(pw) body.password = pw;
+  if(!e.has_account){ body.username = $('#eaUser').value.trim(); }
+  try{ await api('/employees/'+id+'/account',{method:'POST',body:JSON.stringify(body)}); toast('已保存','ok'); closeModal(); viewAdmin($('#view')); }
+  catch(err){ toast(err.message,'bad'); }
+}
+async function empSetStatus(id, status){
+  if(status==='resigned' && !confirm('确认办理离职？将停用账号并禁止新分配；历史记录保留。')) return;
+  try{ await api('/employees/'+id,{method:'PATCH',body:JSON.stringify({status})}); toast('已更新','ok'); viewAdmin($('#view')); }
+  catch(e){ toast(e.message,'bad'); }
 }
