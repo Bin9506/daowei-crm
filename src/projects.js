@@ -30,14 +30,10 @@ export const HANDOVER_CHECKLISTS = {
     { key: "payment", label: "收款/定金状态已登记", required: true },
     { key: "legacy", label: "遗留问题已说明", required: false },
   ],
-  scheme: [
+  scheme_ok: [
     { key: "plan", label: "方案已确认", required: true },
     { key: "quote", label: "报价/预算已确认", required: true },
     { key: "address", label: "尺寸与交期已核对", required: true },
-  ],
-  detail: [
-    { key: "drawing", label: "确认图纸已发布", required: true },
-    { key: "order", label: "工厂下单信息已登记", required: true },
   ],
   accepted: [
     { key: "install", label: "安装已完成", required: true },
@@ -266,6 +262,47 @@ export async function projectRoutes(ctx) {
     return json({ ok: true });
   }
 
+  /** 结案校验（/stage 推进到最后阶段 与 交接确认到结案 共用）；返回 null=通过，否则返回错误文案 */
+  async function validateClose(pr) {
+    const openIssues = (await q("SELECT id,type,descr,follow_owner_id,follow_due_at FROM issues WHERE project_id=? AND status<>'closed'", pr.id).all()).results || [];
+    const noFollow = openIssues.filter(i => !i.follow_owner_id || !i.follow_due_at);
+    if (noFollow.length) return `还有 ${noFollow.length} 个遗留问题未安排后续（请为每个未关闭问题指定后续负责人和截止日期，或关闭它）`;
+    const ac = await q("SELECT COUNT(*) n FROM acceptances WHERE project_id=?", pr.id).first();
+    if (!ac.n) return "结案前请先登记验收记录（验收时间、确认人、结果）";
+    let ai = {};
+    try { ai = JSON.parse(pr.archive_items || "{}"); } catch { ai = {}; }
+    const missed = [];
+    for (const it of ARCHIVE_ITEMS) {
+      const st = ai[it.key];
+      if (!st || (st.status !== "done" && st.status !== "na")) { missed.push(it.label); continue; }
+      if (st.status === "na" && !String(st.reason || "").trim()) missed.push(it.label + "（不适用未填原因）");
+    }
+    if (missed.length) return "结案前请逐项确认归档：" + missed.join("、");
+    if (ai.drawing && ai.drawing.status === "done" && !(await q("SELECT id FROM attachments WHERE entity='project' AND entity_id=? AND kind='drawing'", pr.id).first()))
+      return "图纸归档标记为已完成，但系统里没有确认图纸";
+    if (ai.handover && ai.handover.status === "done" && !(await q("SELECT id FROM project_handovers WHERE project_id=? AND status='confirmed'", pr.id).first()))
+      return "交接归档标记为已完成，但系统里没有已确认的交接";
+    const contract = Number(pr.contract_amount || 0);
+    let outstanding = 0;
+    if (contract > 0) {
+      const paidRow = await q("SELECT COALESCE(SUM(amount),0) v FROM payments WHERE project_id=?", pr.id).first();
+      outstanding = Math.max(0, contract - Number(paidRow?.v || 0));
+    } else {
+      const cust = await q("SELECT deal_amount,paid_amount FROM customers WHERE id=?", pr.customer_id).first();
+      outstanding = Math.max(0, Number(cust?.deal_amount || 0) - Number(cust?.paid_amount || 0));
+    }
+    if (outstanding > 0.5) {
+      const balAmt = Number(pr.close_balance_amount || 0);
+      if (!(balAmt > 0)) return `还有欠款 ¥${outstanding.toFixed(2)} 未收清，结案前请登记未收金额`;
+      if (!String(pr.close_balance_reason || "").trim()) return "结案前请填写欠款原因";
+      if (!pr.close_balance_owner_id || !(await isActiveEmployee(env, pr.close_balance_owner_id))) return "结案前请指定在职的欠款跟进人";
+      if (!pr.close_next_follow_at) return "结案前请填写欠款下次跟进日期";
+      if (Math.abs(balAmt - outstanding) > 0.5 && !String(pr.close_balance_reason || "").trim())
+        return `登记的未收金额 ¥${balAmt} 与订单应收 ¥${outstanding.toFixed(2)} 不一致，请写明差额原因`;
+    }
+    return null;
+  }
+
   /* ---------- 阶段推进 / 更正 ---------- */
   if ((mm = p.match(/^\/projects\/(\d+)\/stage$/)) && m === "POST") {
     const pr = await loadProject(env, me, Number(mm[1]), can);
@@ -292,50 +329,7 @@ export async function projectRoutes(ctx) {
     // 推进到已验收/结案这一步需要「结案」权限（管家默认具备）
     if (forward && ti === wf.stages.length - 1 && !can(me, "project.close") && !can(me, "project.correct")) return bad("当前角色没有「结案」权限", 403);
     const last0 = ti === wf.stages.length - 1;
-    if (last0) {
-      // 结案校验：遗留问题 / 验收 / 归档 / 欠款登记
-      // 遗留问题：未关闭问题单必须已指定「后续负责人 + 截止日期」，否则不能结案
-      const openIssues = (await q("SELECT id,type,descr,follow_owner_id,follow_due_at FROM issues WHERE project_id=? AND status<>'closed'", pr.id).all()).results || [];
-      const noFollow = openIssues.filter(i => !i.follow_owner_id || !i.follow_due_at);
-      if (noFollow.length) return bad(`还有 ${noFollow.length} 个遗留问题未安排后续（请为每个未关闭问题指定后续负责人和截止日期，或关闭它）`);
-      const ac = await q("SELECT COUNT(*) n FROM acceptances WHERE project_id=?", pr.id).first();
-      if (!ac.n) return bad("结案前请先登记验收记录（验收时间、确认人、结果）");
-      // 归档：逐项确认（done / na+原因），每项都要有确认状态
-      let ai = {};
-      try { ai = JSON.parse(pr.archive_items || "{}"); } catch { ai = {}; }
-      const missed = [];
-      for (const it of ARCHIVE_ITEMS) {
-        const st = ai[it.key];
-        if (!st || (st.status !== "done" && st.status !== "na")) { missed.push(it.label); continue; }
-        if (st.status === "na" && !String(st.reason || "").trim()) missed.push(it.label + "（不适用未填原因）");
-      }
-      if (missed.length) return bad("结案前请逐项确认归档：" + missed.join("、"));
-      // 交叉核对：图纸/交接若标"已完成"必须确实存在
-      if (ai.drawing && ai.drawing.status === "done" && !(await q("SELECT id FROM attachments WHERE entity='project' AND entity_id=? AND kind='drawing'", pr.id).first()))
-        return bad("图纸归档标记为已完成，但系统里没有确认图纸");
-      if (ai.handover && ai.handover.status === "done" && !(await q("SELECT id FROM project_handovers WHERE project_id=? AND status='confirmed'", pr.id).first()))
-        return bad("交接归档标记为已完成，但系统里没有已确认的交接");
-      // 欠款：有未收金额必须登记原因/跟进人/下次跟进
-      // 欠款：优先按订单（合同金额 - 本订单已收）；未设合同金额的历史单回退客户总账
-      const contract = Number(pr.contract_amount || 0);
-      let outstanding = 0;
-      if (contract > 0) {
-        const paidRow = await q("SELECT COALESCE(SUM(amount),0) v FROM payments WHERE project_id=?", pr.id).first();
-        outstanding = Math.max(0, contract - Number(paidRow?.v || 0));
-      } else {
-        const cust = await q("SELECT deal_amount,paid_amount FROM customers WHERE id=?", pr.customer_id).first();
-        outstanding = Math.max(0, Number(cust?.deal_amount || 0) - Number(cust?.paid_amount || 0));
-      }
-      if (outstanding > 0.5) {
-        const balAmt = Number(pr.close_balance_amount || 0);
-        if (!(balAmt > 0)) return bad(`还有欠款 ¥${outstanding.toFixed(2)} 未收清，结案前请登记未收金额`);
-        if (!String(pr.close_balance_reason || "").trim()) return bad("结案前请填写欠款原因");
-        if (!pr.close_balance_owner_id || !(await isActiveEmployee(env, pr.close_balance_owner_id))) return bad("结案前请指定在职的欠款跟进人");
-        if (!pr.close_next_follow_at) return bad("结案前请填写欠款下次跟进日期");
-        if (Math.abs(balAmt - outstanding) > 0.5 && !String(pr.close_balance_reason || "").trim())
-          return bad(`登记的未收金额 ¥${balAmt} 与订单应收 ¥${outstanding.toFixed(2)} 不一致，请写明差额原因`);
-      }
-    }
+    if (last0) { const cerr = await validateClose(pr); if (cerr) return bad(cerr); }
     const need = wf.stages[from]?.require;
     if (forward && need === "drawing" && !(await q("SELECT id FROM attachments WHERE entity='project' AND entity_id=? AND kind='drawing'", pr.id).first()))
       return bad(`「${stageName(wf, pr.stage)}」阶段必须先上传确认图纸及版本，才能推进`);
@@ -516,6 +510,7 @@ export async function projectRoutes(ctx) {
     const wf = parseWf(pr.workflow) || await workflow(env);
     if (act === "confirm") {
       if (pr.stage !== h.from_stage) return bad("项目阶段已变化，该交接已失效，请重新发起");
+      if (idxOf(wf, h.to_stage) === wf.stages.length - 1) { const cerr = await validateClose(pr); if (cerr) return bad(cerr); }
       const b = await body();
       // P0-1：接收人即新阶段主责/下一步负责人；订单负责人 owner_id 保持不变
       const assignee = me.id;

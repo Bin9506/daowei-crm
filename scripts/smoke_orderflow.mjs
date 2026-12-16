@@ -76,7 +76,9 @@ d = (await call("GET", `/api/projects/${pid}`))[1];
 check("确认后阶段推进到方案设计中", d.project.stage_name === "方案设计中", d.project.stage_name);
 check("交接记录已确认", (d.handovers || []).some((h) => h.status === "confirmed"), JSON.stringify((d.handovers||[]).map(h=>[h.id,h.status])));
 
-// 退回分支：从方案再发起交接给深化，然后退回
+// 方案 → 方案已确认（同岗位阶段无清单，直接推进）；方案已确认 → 深化：发起交接再退回
+[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: "scheme_ok", assignee_id: 80, note: "方案确认" });
+check("同岗位阶段直接推进", s === 200, `${s} ${j?.error || ""}`);
 [s, j] = await call("POST", `/api/projects/${pid}/handover`, { to_user_id: 80, items: [{ key: "plan", checked: true }, { key: "quote", checked: true }, { key: "address", checked: true }] });
 const hid2 = j.id;
 check("发起第二个交接", s === 200 && hid2, `${s} ${j?.error || ""}`);

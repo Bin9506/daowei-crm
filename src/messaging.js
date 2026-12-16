@@ -234,6 +234,10 @@ export async function messageRoutes(ctx) {
         FROM issues i JOIN projects p ON p.id=i.project_id JOIN customers c ON c.id=p.customer_id
         WHERE i.status='pending' ORDER BY i.id DESC LIMIT 50`).all()).results || [];
     }
+    // 待我确认的交接
+    const handoversPending = (await q(env.DB, `SELECT h.id,h.project_id,h.from_name,h.from_stage,h.to_stage,h.created_at,p.name project_name,c.name cname
+      FROM project_handovers h JOIN projects p ON p.id=h.project_id JOIN customers c ON c.id=p.customer_id
+      WHERE h.to_user_id=? AND h.status='pending' ORDER BY h.id DESC LIMIT 30`, me.id).all()).results || [];
     // 待我确认的责任转交
     const transfers = (await q(env.DB, `SELECT id,from_name,to_name,summary,reason,created_at FROM transfer_requests WHERE to_user_id=? AND status='pending' ORDER BY id DESC LIMIT 20`, me.id).all()).results || [];
     // 财务待办：未收清订单（财务查看/审批可见）+ 待审批退款
@@ -252,7 +256,7 @@ export async function messageRoutes(ctx) {
         FROM refund_requests r LEFT JOIN customers c ON c.id=r.customer_id LEFT JOIN projects p ON p.id=r.project_id
         WHERE r.status='pending' ORDER BY r.id DESC LIMIT 50`).all()).results || [];
     }
-    return json({ projects, issues: issuesMine, review, pending, overdue, overdueProjects, submitted, transfers, finance, refundsPending,
+    return json({ projects, issues: issuesMine, review, pending, overdue, overdueProjects, submitted, transfers, handoversPending, finance, refundsPending,
       can: { review: can(me, "issue.review"), assign: can(me, "issue.assign") } });
   }
 

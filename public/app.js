@@ -1792,6 +1792,7 @@ async function msgOpen(id,pid,read,kind){
   try{ if(!read) await api('/messages/read',{method:'POST',body:JSON.stringify({id})}); }catch(e){}
   paintMsgBell();
   if(kind==='transfer_request'){ closeModal(); go('home'); return; }
+  if(kind==='handover_pending'){ closeModal(); await openProj(pid); projTab('hand'); return; }
   if(pid){ closeModal(); openProj(pid); } else { openMsgCenter(); }
 }
 async function msgReadAll(){ try{ await api('/messages/read',{method:'POST',body:JSON.stringify({all:true})}); toast('已全部标为已读','ok'); paintMsgBell(); openMsgCenter(); }catch(e){ toast(e.message,'bad'); } }
@@ -1859,6 +1860,7 @@ async function renderWorkbench(){
     ? `<div class="todo"><h4><i style="background:${color}"></i>${title}<b>${rows.length}</b></h4>${rows.slice(0,6).map(fn).join('')}</div>` : '';
   const projFn=p=>`<div class="ti" onclick="openProj(${p.id})"><b>${esc(p.cname||'')} · ${esc(p.name)}</b><span>${esc(p.stage)}${p.next_step?' · '+esc(p.next_step):''}${p.due_date?' · 约定 '+esc(p.due_date):''}${p.plan_at?' · 计划 '+esc(p.plan_at):''}</span></div>`;
   const issueFn=i=>`<div class="ti" onclick="openProj(${i.project_id})"><b>${esc(i.cname||'')} · ${esc(i.project_name||'')}</b><span>${esc(i.type)}：${esc(i.descr||'')}${i.due_at?' · 期限 '+esc(i.due_at):''}</span></div>`;
+  const handoverFn=h=>`<div class="ti" onclick="openProj(${h.project_id});projTab('hand')"><b>${esc(h.cname||'')} · ${esc(h.project_name||'')}</b><span>${esc(h.from_name||'')} 发起交接 → ${esc(projStage(S.workflow,h.from_stage))} → ${esc(projStage(S.workflow,h.to_stage))}</span></div>`;
   const transferFn=t=>`<div class="ti" onclick="openTransfer(${t.id})"><b>${esc(t.from_name||'')} → ${esc(t.to_name||'')}</b><span>${esc(t.summary||'')}${t.reason?' · '+esc(t.reason):''}</span></div>`;
   const finFn=f=>`<div class="ti" onclick="go('finance')"><b>${esc(f.cname||'')} · ${esc(f.name)}</b><span>合同 ¥${money(f.contract_amount)} · 已收 ¥${money(f.paid)} · 欠 ¥${money((f.contract_amount||0)-(f.paid||0))}</span></div>`;
   const refundFn=r=>`<div class="ti" onclick="go('finance')"><b>${esc(r.customer_name||'')}${r.project_name?' · '+esc(r.project_name):''}</b><span>退款 ¥${money(r.amount)} · ${esc(r.reason||'')} · ${esc(r.requested_name||'')}</span></div>`;
@@ -1874,7 +1876,7 @@ async function renderWorkbench(){
     pending:     sec('待派单', '#dc3227', w.pending, issueFn),
     submitted:   sec(rec.submittedTitle||'我提交的', '#0d9488', w.submitted, issueFn),
   };
-  const blocks = pool.transfers + pool.refunds + pool.finance + rec.order.map(k=>pool[k]).filter(Boolean).join('');
+  const blocks = pool.handovers + pool.transfers + pool.refunds + pool.finance + rec.order.map(k=>pool[k]).filter(Boolean).join('');
   return blocks ? `<div class="card" style="margin-top:12px"><h3>我的待办 <span class="hint" style="font-weight:400">轮到你的活，办完自动消失</span></h3><div class="todo-grid">${blocks}</div></div>` : '';
 }
 
