@@ -42,3 +42,6 @@ jobs:
           node-version: 24
       - run: npm install --omit=dev
       - run: node scripts/smoke_delivery.mjs
+      - run: node scripts/smoke_issues.mjs
+      - run: node scripts/smoke_messaging.mjs
+      - run: node scripts/verify_perms.mjs
