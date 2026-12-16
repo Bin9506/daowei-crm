@@ -527,6 +527,19 @@ async function api(req, env, url) {
       quote: "c.quote_amount DESC", deal: "c.deal_amount DESC", created: "c.created_at DESC", name: "c.name ASC" };
     sql += " ORDER BY " + (SORT[qs.get("sort")] || SORT.stage) + ", c.id DESC LIMIT 1000";
     const rows = await all(env, sql, ...args);
+    // 方案/深化处理人：取该客户进行中订单里，阶段为「方案*」或「深化*」的责任人
+    if (rows.length) {
+      const ids = rows.map(r => r.id);
+      const ph = ids.map(() => "?").join(",");
+      const dsg = await all(env, `SELECT p.customer_id, p.stage, a.name design_name, a.avatar design_avatar
+        FROM projects p LEFT JOIN users a ON a.id = COALESCE(p.assignee_id, p.owner_id)
+        WHERE p.customer_id IN (${ph}) AND p.status='active'
+          AND (p.stage LIKE '%scheme%' OR p.stage LIKE '%detail%' OR p.stage LIKE '%图纸%')
+        ORDER BY p.customer_id, p.id DESC`, ...ids);
+      const byCust = {};
+      for (const p of dsg) if (!byCust[p.customer_id]) byCust[p.customer_id] = p;
+      for (const r of rows) { const d = byCust[r.id]; r.design_name = d?.design_name || null; r.design_avatar = d?.design_avatar || null; }
+    }
     const sum = rows.reduce((a, r) => ({ quote: a.quote + r.quote_amount, deal: a.deal + r.deal_amount, paid: a.paid + r.paid_amount }), { quote: 0, deal: 0, paid: 0 });
     return json({ rows, total: rows.length, sum });
   }

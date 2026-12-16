@@ -25,6 +25,31 @@ export async function hrRoutes(ctx) {
   const { env, url, p, m, me, body, can, bad, json, audit, nowCN, loadRoles, rankOf, isSysAdmin } = ctx;
   const DB = env.DB;
 
+  /* 头像库：员工选择头像用（登录即可读） */
+  if (p === "/avatar-lib" && m === "GET") {
+    const rows = (await q(DB, "SELECT id,name,data,sort FROM avatar_lib ORDER BY sort, id").all()).results || [];
+    return json({ rows });
+  }
+  /* 管理员上传/新增头像到库 */
+  if (p === "/avatar-lib" && m === "POST") {
+    if (!can(me, "user.manage")) return bad("只有管理员能维护头像库", 403);
+    const b = await body();
+    const data = String(b.data || "");
+    if (!/^data:image\/(png|jpeg|webp|svg\+xml);base64,/.test(data)) return bad("请上传图片（PNG/JPG/WEBP/SVG）");
+    if (data.length > 400000) return bad("单张头像太大（≤300KB）");
+    const name = String(b.name || "").trim().slice(0, 30) || null;
+    const r = await q(DB, "INSERT INTO avatar_lib(name,data,created_by,created_at) VALUES(?,?,?,?)", name, data, me.id, nowCN()).run();
+    await audit(env, me, "avatar_lib", Number(r.meta.last_row_id), "create", "", name || "图片", "");
+    return json({ ok: true, id: Number(r.meta.last_row_id) });
+  }
+  let al = p.match(/^\/avatar-lib\/(\d+)$/);
+  if (al && m === "DELETE") {
+    if (!can(me, "user.manage")) return bad("只有管理员能维护头像库", 403);
+    await q(DB, "DELETE FROM avatar_lib WHERE id=?", Number(al[1])).run();
+    await audit(env, me, "avatar_lib", Number(al[1]), "delete", "", "", "");
+    return json({ ok: true });
+  }
+
   /* 可分配负责人：在职员工（含未开通账号的） */
   if (p === "/assignees" && m === "GET") {
     const rows = (await q(DB, `SELECT e.id emp_id,e.employee_no,e.name,e.department,e.position,e.avatar,u.id,u.role
@@ -77,11 +102,13 @@ export async function hrRoutes(ctx) {
     const ur = await q(DB, "INSERT INTO users(username,name,role,pass_hash,salt,must_change,active,created_at) VALUES(?,?,?,?,NULL,1,1,?)",
       uname, name, "", null, now).run();
     const uid = Number(ur.meta.last_row_id);
-    await q(DB, `INSERT INTO employees(employee_no,name,user_id,department,position,manager_id,status,hire_date,leave_date,phone,note,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,NULL,?,?,?,?)`,
+    const avNew = String(b.avatar || "").slice(0, 400000) || null;
+    await q(DB, `INSERT INTO employees(employee_no,name,user_id,department,position,manager_id,status,hire_date,leave_date,phone,note,avatar,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,NULL,?,?,?,?,?)`,
       no, name, uid, String(b.department || "").trim().slice(0, 40) || null, String(b.position || "").trim().slice(0, 100) || null,
       mgr || null, "active", String(b.hire_date || "").slice(0, 10) || null, String(b.phone || "").trim().slice(0, 30) || null,
-      String(b.note || "").trim().slice(0, 300) || null, now, now).run();
+      String(b.note || "").trim().slice(0, 300) || null, avNew, now, now).run();
+    if (avNew) await q(DB, "UPDATE users SET avatar=? WHERE id=?", avNew, uid).run();
     await audit(env, me, "employee", uid, "create", "", no + " " + name, "");
     return json({ ok: true, user_id: uid, employee_no: no });
   }
@@ -173,7 +200,13 @@ export async function hrRoutes(ctx) {
       if (String(b.password).length < 6) return bad("密码至少 6 位");
     }
     // 校验全部通过后再构建写入语句
-    if (roleKeys) { sets.push("role=?"); args.push(roleKeys[0] || ""); }
+        if (b.avatar !== undefined) {
+      const av = String(b.avatar || "");
+      if (av && !/^avatar:[a-z0-9_-]+$/i.test(av) && !/^data:image\/(png|jpeg|webp|svg\+xml);base64,/.test(av)) return bad("头像格式不支持");
+      if (av.length > 400000) return bad("头像太大了");
+      sets.push("avatar=?"); args.push(av || null);
+    }
+if (roleKeys) { sets.push("role=?"); args.push(roleKeys[0] || ""); }
     if (!hasAccount) {
       const un = String(b.username || "").trim();
       const salt = newSalt();
@@ -191,6 +224,7 @@ export async function hrRoutes(ctx) {
     }
     if (b.password || !hasAccount) stmts.push(DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(u.id));
     await DB.batch(stmts);
+    if (b.avatar !== undefined) { try { await q(DB, "UPDATE employees SET avatar=?, updated_at=? WHERE user_id=?", String(b.avatar || "") || null, nowCN(), u.id).run(); } catch {} }
     if (roleKeys) await audit(env, me, "user", u.id, "roles", "", roleKeys.join(","), "");
     if (!hasAccount) await audit(env, me, "user", u.id, "account_open", "", String(b.username || "").trim(), "");
     else if (b.password) await audit(env, me, "user", u.id, "password", "", "", "");

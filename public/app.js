@@ -296,7 +296,7 @@ async function viewList(v){
   $('#listBody').innerHTML = `<h3><b style="color:var(--fg)">${rows.length}</b> 个客户
     <span style="color:var(--line);margin:0 4px">|</span>报价 <b style="color:var(--fg)">¥${money(r.sum.quote)}</b>
     <span style="color:var(--line);margin:0 4px">|</span>已收 <b style="color:var(--acc)">¥${money(r.sum.paid)}</b></h3>
-  <table class="mob"><thead><tr><th>客户</th><th>小区/户型</th><th>渠道</th><th>阶段</th><th>意向</th><th>负责人</th><th>报价</th><th>下次跟进</th></tr></thead><tbody>
+  <table class="mob"><thead><tr><th>客户</th><th>小区/户型</th><th>渠道</th><th>阶段</th><th>方案/深化</th><th>意向</th><th>负责人</th><th>报价</th><th>下次跟进</th></tr></thead><tbody>
   ${rows.map(c=>{const od=c.next_follow_at&&dt(c.next_follow_at)<new Date().toISOString().slice(0,10);
     return `<tr onclick="openCust(${c.id})" style="--sc:${stageHex(c.stage)};cursor:pointer">
     <td class="t" data-l="客户"><b>${esc(c.name)}</b>
@@ -306,6 +306,7 @@ async function viewList(v){
     <td class="hm" data-l="小区/户型">${esc(c.community||'—')}${c.house_type?' · '+esc(c.house_type):''}${c.area?' · '+esc(c.area)+'㎡':''}</td>
     <td class="hm" data-l="渠道"><span class="chan">${esc(c.channel||'—')}</span></td>
     <td class="hm" data-l="阶段"><span class="tag ${stageCls(c.stage)}">${esc(c.stage)}</span></td>
+    <td class="hm" data-l="方案/深化">${c.design_name ? person(c.design_name, 22, c.design_avatar) : '<span class="hint">—</span>'}</td>
     <td class="hm" data-l="意向">${c.grade?`<span class="grade ${esc(c.grade)}">${esc(c.grade)}</span>`:'<span class="hint">—</span>'}</td>
     <td class="hm" data-l="负责人">${person(c.owner_name||'未分配', 22, c.owner_avatar)}</td>
     <td class="hm" data-l="报价">${moneyOr(c.quote_amount) ? '¥'+money(c.quote_amount) : '<span class="hint">—</span>'}</td>
@@ -523,6 +524,7 @@ async function viewAdmin(v){
     canUser ? api('/employees') : Promise.resolve({ rows: [] })
   ]);
   S.cache.employees = emp.rows || [];
+  if (canUser) { try { await loadAvatarLib(); } catch(e){} }
   let st = {};
   if (canUser || canRole) { try { st = (await api('/settings')).rows || {}; } catch (e) { } }
   S.cache.admUsers = u.rows || [];
@@ -655,6 +657,7 @@ ${isAdminAcc ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;
   const ADM_TABS = [
     ['shop', '门店设置', brandCard],
     ['hr', '人事档案', hrCard],
+    ['avlib', '头像库', avLibCard()],
     ['people', '人员与权限', people + roleCard],
     ['rules', '业务规则', rulesCard],
     ['data', '数据与备份', dataCard + trashCard + dangerCard],
@@ -1060,6 +1063,35 @@ async function runPools(){
   }catch(e){ toast(e.message, 'bad'); }
 }
 
+/* ================= 头像库（管理员维护，供员工选择） ================= */
+function avLibCard(){
+  const lib = AV_LIB || [];
+  return `<div class="card"><h3>头像库 <span class="hint" style="font-weight:400">${lib.length} 张 · 员工可选，也可自定义上传</span></h3>
+    <div style="margin-bottom:10px"><button class="sm pri" onclick="avLibUploadPick()">＋ 上传头像到库</button></div>
+    <input type="file" id="avLibFile" accept="image/*" multiple style="display:none" onchange="avLibUploadGo(this)">
+    <div class="avgrid" style="grid-template-columns:repeat(auto-fill,minmax(64px,1fr))">${lib.map(r=>`<div class="avcell" style="position:relative">
+      <img src="${r.data}" alt="" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:50%">
+      <button class="sm danger" style="position:absolute;top:-6px;right:-6px;width:22px;height:22px;padding:0;border-radius:50%;font-size:12px;line-height:1" onclick="avLibDel(${r.id})">×</button>
+    </div>`).join('')||'<p class="hint">还没有头像，点上方上传（可多选图片）</p>'}</div>
+    <p class="hint" style="margin-top:10px">头像库对所有员工可见，可在「人事档案 → 编辑 / 账号」里直接选用。</p></div>`;
+}
+async function avLibUploadPick(){ const el=document.getElementById('avLibFile'); if(el) el.click(); }
+async function avLibUploadGo(input){
+  const files=[...(input.files||[])]; if(!files.length) return;
+  let ok=0;
+  for(const f of files){
+    try{ const data=await shrinkImg(f, 320, 0.82); await api('/avatar-lib',{method:'POST',body:JSON.stringify({data,name:f.name})}); ok++; }
+    catch(e){ toast('上传失败：'+e.message,'bad'); }
+  }
+  if(ok){ toast('已上传 '+ok+' 张头像','ok'); AV_LIB=[]; await loadAvatarLib(); if(S.cache.adminTab==='avlib') viewAdmin($('#view')); }
+  input.value='';
+}
+async function avLibDel(id){
+  if(!confirm('从头像库删除这张头像？（已选用它的人不受影响）')) return;
+  try{ await api('/avatar-lib/'+id,{method:'DELETE'}); toast('已删除','ok'); AV_LIB=[]; await loadAvatarLib(); viewAdmin($('#view')); }
+  catch(e){ toast(e.message,'bad'); }
+}
+
 function askAddUser(){
   openModal(`<div class="mhead"><h3>增加员工</h3></div>
   <div class="row"><div><label>登录账号 *</label><input id="auName" autocapitalize="none" placeholder="拼音，如 zhaoliu"></div>
@@ -1209,36 +1241,49 @@ const AV_MAP = Object.fromEntries(AVATARS.map(([id,emo,light,dark])=>[id,{emo,li
 const AV_COLORS = ['#2f6bff','#0c9d3f','#7a2fd6','#d97706','#0d9488','#dc3227','#475467','#0891b2'];
 function avColor(name){ const s = String(name||'?'); let h = 0; for (let i=0;i<s.length;i++) h = (h*31 + s.charCodeAt(i)) % 100000; return AV_COLORS[h % AV_COLORS.length]; }
 /* src: 'avatar:<id>' 选中的头像；data:image 图片；空 -> 按姓名稳定随机一个可爱头像（不含字母） */
-function avatarOf(name, src){
-  const m = /^avatar:([a-z0-9_-]+)$/i.exec(String(src||''));
-  if (m && AV_MAP[m[1]]) return AV_MAP[m[1]];
-  const s = String(name||'?'); let h = 0; for (let i=0;i<s.length;i++) h = (h*31 + s.charCodeAt(i)) % 100000;
-  return AVATARS[h % AVATARS.length] ? { emo: AVATARS[h % AVATARS.length][1], light: AVATARS[h % AVATARS.length][2], dark: AVATARS[h % AVATARS.length][3] } : { emo:'🐱', light:'#ffe6cc', dark:'#ffb877' };
-}
+function initialOf(name){ const n=String(name||'').trim(); return n ? n.slice(0,1).toUpperCase() : '?'; }
+/* src: 'avatar:<内置key>' / 'data:image' / 'lib:<库id 由头像库拉取后是 data:image>' / 空 -> 姓名首字母 */
 function avatar(name, size, src){
   const sz = size || 22, av = String(src||'');
-  const st = 'width:'+sz+'px;height:'+sz+'px;border-radius:50%;flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;overflow:hidden;font-size:'+Math.round(sz*0.6)+'px;line-height:1';
+  const st = 'width:'+sz+'px;height:'+sz+'px;border-radius:50%;flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;overflow:hidden;line-height:1';
   if(/^data:image\//.test(av)) return '<span class="avt" title="'+esc(name||'')+'" style="'+st+'"><img src="'+av+'" alt="" style="width:100%;height:100%;object-fit:cover"></span>';
-  const A = avatarOf(name, av);
-  return '<span class="avt" title="'+esc(name||'')+'" style="'+st+';background:linear-gradient(140deg,'+A.light+','+A.dark+')">'+A.emo+'</span>';
+  const m = /^avatar:([a-z0-9_-]+)$/i.exec(av);
+  if(m && AV_MAP[m[1]]){ const A=AV_MAP[m[1]]; return '<span class="avt" title="'+esc(name||'')+'" style="'+st+';font-size:'+Math.round(sz*0.6)+'px;background:linear-gradient(140deg,'+A.light+','+A.dark+')">'+A.emo+'</span>'; }
+  // 默认：姓名首字母
+  return '<span class="avt" title="'+esc(name||'')+'" style="'+st+';background:'+avColor(name||'?')+';color:#fff;font-size:'+Math.round(sz*0.46)+'px;font-weight:700">'+esc(initialOf(name))+'</span>';
 }
 function person(name, size, src){
   if(!name) return '<span class="hint">—</span>';
   return '<span class="psn">'+avatar(name,size||22,src)+'<span>'+esc(name)+'</span></span>';
 }
 /* 头像选择器（50 个可爱头像，可 DIY） */
+/* 头像选择器（内置50 + 头像库 + 自定义上传；不选=姓名首字母） */
+let AV_LIB = [];
+async function loadAvatarLib(){ if(AV_LIB.length) return AV_LIB; try{ const r=await api('/avatar-lib'); AV_LIB=r.rows||[]; }catch(e){ AV_LIB=[]; } return AV_LIB; }
 function avatarPicker(current, targetId){
   const cur = String(current||'');
   const cells = AVATARS.map(([id,emo,light,dark]) =>
     '<button type="button" class="avpick '+(cur==='avatar:'+id?'on':'')+'" data-av="avatar:'+id+'" onclick="pickAvatar(this)" style="background:linear-gradient(140deg,'+light+','+dark+')" title="'+esc(id)+'">'+emo+'</button>'
   ).join('');
-  return '<div class="avgrid" id="'+targetId+'">'+cells+'</div>';
+  const lib = AV_LIB.map(r=>'<button type="button" class="avpick '+(cur===r.data?'on':'')+'" data-av="'+r.data+'" onclick="pickAvatar(this)" title="头像库 #'+r.id+'"><img src="'+r.data+'" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%"></button>').join('');
+  return '<div class="av-tabs" style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">'
+    + '<button type="button" class="sm" onclick="pickAvatarNone(\''+targetId+'\')">用姓名首字母</button>'
+    + '<button type="button" class="sm" onclick="document.getElementById(\''+targetId+'_file\').click()">上传自定义头像</button>'
+    + '<input type="file" id="'+targetId+'_file" accept="image/*" style="display:none" onchange="pickAvatarUpload(this, \''+targetId+'\')">'
+    + '</div>'
+    + '<div class="avgrid" id="'+targetId+'" data-value="'+esc(cur)+'">'+cells+(lib?'<div style="grid-column:1/-1;font-size:11px;color:var(--mut);margin-top:4px">头像库（管理员维护）</div>'+lib:'')+'</div>';
 }
-function pickAvatar(el){
-  const grid = el.closest('.avgrid'); if(!grid) return;
-  grid.querySelectorAll('.avpick').forEach(x=>x.classList.remove('on'));
-  el.classList.add('on');
-  grid.dataset.value = el.dataset.av;
+function pickAvatarNone(targetId){ const g=document.getElementById(targetId); if(!g) return; g.querySelectorAll('.avpick').forEach(x=>x.classList.remove('on')); g.dataset.value=''; if(typeof emPreAv==='function') emPreAv(); }
+async function pickAvatarUpload(input, targetId){
+  const f=input.files && input.files[0]; if(!f) return;
+  try{ const data=await shrinkImg(f, 320, 0.82); const g=document.getElementById(targetId); if(!g) return;
+    g.querySelectorAll('.avpick').forEach(x=>x.classList.remove('on')); g.dataset.value=data;
+    // 预览：在网格最前面插一个选中态
+    const btn=document.createElement('button'); btn.type='button'; btn.className='avpick on'; btn.dataset.av=data;
+    btn.onclick=function(){ pickAvatar(this); }; btn.innerHTML='<img src="'+data+'" style="width:100%;height:100%;object-fit:cover;border-radius:50%">';
+    g.prepend(btn);
+    if(typeof emPreAv==='function') emPreAv();
+  }catch(e){ toast('上传失败：'+e.message,'bad'); }
 }
 function avatarPickerValue(targetId, curName){
   const g = document.getElementById(targetId); if(!g) return '';
@@ -2043,10 +2088,11 @@ async function renderWorkbench(){
 
 /* ================= 人事档案 ================= */
 function empList(){ return S.cache.employees||[]; }
-function empEdit(id){
+async function empEdit(id){
   const e = id ? empList().find(x=>x.id===id) : null;
   const mgrOpts = empList().filter(x=>!e||x.id!==e.id).map(x=>`<option value="${x.id}" ${e&&e.manager_id===x.id?'selected':''}>${esc(x.name)}（${esc(x.employee_no)}）</option>`).join('');
   const curAv = e ? (e.avatar || '') : '';
+  await loadAvatarLib();
   openModal(`<div class="mhead"><h3>${e?'编辑员工':'新增员工'}</h3></div>
     <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">
       <span id="emAvPvw">${avatar(e?e.name:'', 52, curAv)}</span>
@@ -2079,6 +2125,8 @@ async function empAccount(id){
   openModal(`<div class="mhead"><h3>${e.has_account?'账号与角色':'开通账号'} · ${esc(e.name)}</h3></div>
     ${e.has_account?'':`<label>登录账号 *</label><input id="eaUser" placeholder="拼音，如 zhaoliu" autocapitalize="none">`}
     <label>${e.has_account?'修改密码（留空不改）':'初始密码 *'}</label><input id="eaPw" placeholder="至少 6 位" value="${e.has_account?'':'123456'}">
+    <label style="margin-top:10px">头像（不选则显示姓名首字母）</label>
+    ${avatarPicker(e.avatar||'', 'eaAvGrid')}
     <label style="margin-top:10px">系统角色（可多选）</label>
     <div style="display:flex;gap:8px;flex-wrap:wrap">${roles.map(r=>`<label class="tag" style="cursor:pointer"><input type="checkbox" class="eaRole" value="${r.key}" ${cur.has(r.key)?'checked':''} style="width:auto;margin-right:4px">${esc(r.name)}</label>`).join('')}</div>
     <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="empAccountSave(${id})">保存</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
@@ -2088,6 +2136,7 @@ async function empAccountSave(id){
   const body = { roles: [...document.querySelectorAll('.eaRole:checked')].map(x=>x.value) };
   const pw = $('#eaPw').value; if(pw) body.password = pw;
   if(!e.has_account){ body.username = $('#eaUser').value.trim(); }
+  const eav = avatarPickerValue('eaAvGrid', e.name); if(eav) body.avatar = eav;
   try{ await api('/employees/'+id+'/account',{method:'POST',body:JSON.stringify(body)}); toast('已保存','ok'); closeModal(); viewAdmin($('#view')); }
   catch(err){ toast(err.message,'bad'); }
 }
@@ -2457,5 +2506,5 @@ function emPreAv(){
   const pv=document.getElementById('emAvPvw'), nm=(document.getElementById('emName')||{}).value||'';
   const val=avatarPickerValue('emAvGrid', nm);
   if(pv) pv.innerHTML=avatar(nm, 52, val);
-  const lab=document.getElementById('emAvName'); if(lab) lab.textContent = val ? '已选头像' : '未选，默认按姓名自动分配';
+  const lab=document.getElementById('emAvName'); if(lab) lab.textContent = val ? '已选头像' : '未选，默认显示姓名首字母';
 }
