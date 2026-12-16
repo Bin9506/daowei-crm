@@ -144,6 +144,9 @@ check("登记验收（带遗留）", s === 200, `${s} ${j?.error || ""}`);
 [s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: kOf("已验收"), assignee_id: 0, note: "验收完成", reason: "测试跳阶" });
 check("推进到已验收", s === 200, `${s} ${j?.error || ""}`);
 
+// 结案准备：标记归档已确认（本单适用资料以验收/图纸为准）
+[s, j] = await call("POST", `/api/projects/${pid}/close-prep`, { archive_ok: true });
+check("标记归档已确认", s === 200, `${s} ${j?.error || ""}`);
 // 管家结案
 [s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: kOf("已结案"), assignee_id: 0, note: "结案", reason: "测试跳阶" });
 check("管家结案成功", s === 200, `${s} ${j?.error || ""}`);

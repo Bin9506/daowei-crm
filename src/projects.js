@@ -3,23 +3,52 @@
 // 项目创建时把当时的流程存进 projects.workflow，之后改配置不影响进行中的项目。
 const DEFAULT_WORKFLOW = {
   stages: [
-    { key: "handover",   name: "待交接",     role: "sales" },
-    { key: "scheme",     name: "方案设计中", role: "scheme" },
-    { key: "scheme_ok",  name: "方案已确认", role: "scheme" },
-    { key: "detail",     name: "深化中",     role: "detail", require: "drawing" },
-    { key: "drawing_ok", name: "图纸已确认", role: "detail" },
-    { key: "ordered",    name: "已下单",     role: "detail" },
-    { key: "shipping",   name: "待到货",     role: "hw" },
-    { key: "arrived",    name: "已到货",     role: "hw" },
-    { key: "installing", name: "待安装",     role: "butler" },
-    { key: "installed",  name: "已安装",     role: "butler" },
-    { key: "accepted",   name: "已验收",     role: "butler" },
+    { key: "handover",   name: "待交接",     role: "sales",  days: 2 },
+    { key: "scheme",     name: "方案设计中", role: "scheme", days: 5 },
+    { key: "scheme_ok",  name: "方案已确认", role: "scheme", days: 3 },
+    { key: "detail",     name: "深化中",     role: "detail", require: "drawing", days: 5 },
+    { key: "drawing_ok", name: "图纸已确认", role: "detail", days: 2 },
+    { key: "ordered",    name: "已下单",     role: "detail", days: 2 },
+    { key: "shipping",   name: "待到货",     role: "hw",     days: 15 },
+    { key: "arrived",    name: "已到货",     role: "hw",     days: 2 },
+    { key: "installing", name: "待安装",     role: "butler", days: 7 },
+    { key: "installed",  name: "已安装",     role: "butler", days: 3 },
+    { key: "accepted",   name: "已验收",     role: "butler", days: 3 },
     { key: "closed",     name: "已结案",     role: "owner" },
   ],
   issueTypes: [
     { name: "补件", role: "hw" }, { name: "安装", role: "butler" }, { name: "工厂/木作", role: "detail" },
     { name: "五金", role: "hw" }, { name: "设计", role: "scheme" }, { name: "客户反馈", role: "butler" }, { name: "其他", role: "manager" },
   ],
+};
+
+// 交接清单模板：按现有流程节点，只列系统里真实存在的资料（确认图纸/验收/合同附件），不臆造
+export const HANDOVER_CHECKLISTS = {
+  handover: [
+    { key: "contract", label: "合同资料", required: true },
+    { key: "address", label: "地址与交期已确认", required: true },
+    { key: "payment", label: "收款/定金状态已登记", required: true },
+    { key: "legacy", label: "遗留问题已说明", required: false },
+  ],
+  scheme: [
+    { key: "plan", label: "方案已确认", required: true },
+    { key: "quote", label: "报价/预算已确认", required: true },
+    { key: "address", label: "尺寸与交期已核对", required: true },
+  ],
+  detail: [
+    { key: "drawing", label: "确认图纸已发布", required: true },
+    { key: "order", label: "工厂下单信息已登记", required: true },
+  ],
+  accepted: [
+    { key: "install", label: "安装已完成", required: true },
+    { key: "issues", label: "现场问题已提报", required: true },
+  ],
+};
+const checklistFor = (stageKey) => (HANDOVER_CHECKLISTS[stageKey] || []).map(c => ({ ...c, checked: false }));
+/** 进入某阶段时的默认截止日 = 今天 + 该阶段默认天数 */
+const dueAfter = (days) => {
+  const d = new Date(Date.now() + 8 * 3600e3); d.setUTCDate(d.getUTCDate() + (Number(days) || 0));
+  return d.toISOString().slice(0, 10);
 };
 // 推荐岗位（自定义角色 key → 名称），「载入推荐模板」时缺哪个建哪个
 export const TEMPLATE_ROLES = [["gm", "总经理"], ["scheme", "方案"], ["detail", "深化"], ["hw", "后端"], ["butler", "管家"]];
@@ -59,6 +88,11 @@ export async function loadProject(env, me, id, can) {
     // 问题单的参与人（责任人 / 提报人）也能看所属项目（如后端处理到货/补件工单）
     const part = await env.DB.prepare("SELECT 1 FROM issues WHERE project_id=? AND (assignee_id=? OR created_by=?) LIMIT 1").bind(id, me.id, me.id).first();
     if (part) visible = true;
+  }
+  if (!visible) {
+    // 有指向我、待我确认的交接，也能看（接收人需要核对资料并确认/退回）
+    const ho = await env.DB.prepare("SELECT 1 FROM project_handovers WHERE project_id=? AND to_user_id=? AND status='pending' LIMIT 1").bind(id, me.id).first();
+    if (ho) visible = true;
   }
   return visible ? p : null;
 }
@@ -134,10 +168,10 @@ export async function projectRoutes(ctx) {
     const wf = await workflow(env);
     const now = nowCN();
     const due = b.due_date ? String(b.due_date).slice(0, 10) : null;
-    const r = await q(`INSERT INTO projects(customer_id,name,install_address,ref_no,owner_id,stage,due_date,handover_note,assignee_id,workflow,idem_key,created_by,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    const r = await q(`INSERT INTO projects(customer_id,name,install_address,ref_no,owner_id,stage,due_date,handover_note,assignee_id,workflow,idem_key,created_by,created_at,updated_at,stage_due_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       cid, name, addr, String(b.ref_no || "").trim().slice(0, 40) || null, ownerId, wf.stages[0].key, due,
-      String(b.handover_note || "").trim().slice(0, 500) || null, ownerId, JSON.stringify(wf), idem || null, me.id, now, now).run();
+      String(b.handover_note || "").trim().slice(0, 500) || null, ownerId, JSON.stringify(wf), idem || null, me.id, now, now, dueAfter(wf.stages[0].days)).run();
     await q("UPDATE projects SET next_step=? WHERE id=?", wf.stages[0].name, Number(r.meta.last_row_id)).run();
     const id = Number(r.meta.last_row_id);
     if (b.drawing_key) {
@@ -161,14 +195,16 @@ export async function projectRoutes(ctx) {
     const pr = await loadProject(env, me, Number(mm[1]), can);
     if (!pr) return bad("项目不存在，或你没有权限查看", 404);
     const wf = parseWf(pr.workflow) || await workflow(env);
-    const [nodes, atts, issues, accepts] = await Promise.all([
+    const [nodes, atts, issues, accepts, handovers] = await Promise.all([
       q("SELECT * FROM project_nodes WHERE project_id=? ORDER BY id DESC", pr.id).all(),
       q("SELECT id,kind,version,key,mime,size,note,uploaded_name,created_at FROM attachments WHERE entity='project' AND entity_id=? ORDER BY id DESC", pr.id).all(),
       q("SELECT i.id,i.type,i.descr,i.status,i.assignee_id,i.due_at,i.part,i.qty,u.name assignee_name FROM issues i LEFT JOIN users u ON u.id=i.assignee_id WHERE i.project_id=? ORDER BY i.id DESC", pr.id).all(),
       q("SELECT * FROM acceptances WHERE project_id=? ORDER BY id DESC", pr.id).all(),
+      q("SELECT * FROM project_handovers WHERE project_id=? ORDER BY id DESC", pr.id).all(),
     ]);
     return json({ project: { ...pr, stage_name: stageName(wf, pr.stage), stage_index: idxOf(wf, pr.stage) }, workflow: wf,
-      nodes: nodes.results || [], attachments: atts.results || [], issues: issues.results || [], acceptances: accepts.results || [] });
+      nodes: nodes.results || [], attachments: atts.results || [], issues: issues.results || [], acceptances: accepts.results || [],
+      handovers: (handovers.results || []).map(h => { let c = null; try { c = JSON.parse(h.checklist_json); } catch {} return { ...h, checklist: c }; }) });
   }
   /* 登记验收记录（结案前必须有一条） */
   if ((mm = p.match(/^\/projects\/(\d+)\/acceptance$/)) && m === "POST") {
@@ -199,7 +235,7 @@ export async function projectRoutes(ctx) {
     if (!can(me, "project.edit")) return bad("当前角色没有「编辑交付项目」权限", 403);
     const b = await body(); const sets = [], args = [];
     const str = (k, col, max) => { if (b[k] !== undefined) { sets.push(`${col}=?`); args.push(String(b[k]).trim().slice(0, max) || null); } };
-    str("name", "name", 40); str("install_address", "install_address", 120); str("ref_no", "ref_no", 40); str("due_date", "due_date", 10); str("handover_note", "handover_note", 500);
+    str("name", "name", 40); str("install_address", "install_address", 120); str("ref_no", "ref_no", 40); str("due_date", "due_date", 10); str("handover_note", "handover_note", 500); str("stage_due_at", "stage_due_at", 10); str("stage_due_reason", "stage_due_reason", 200);
     if (b.owner_id !== undefined) { const oid = Number(b.owner_id); if (!(await isActiveEmployee(env, oid))) return bad("负责人不存在或已离职"); sets.push("owner_id=?"); args.push(oid); }
     if (!sets.length) return bad("没有要修改的内容");
     sets.push("updated_at=?"); args.push(nowCN());
@@ -239,10 +275,26 @@ export async function projectRoutes(ctx) {
     if (forward && ti === wf.stages.length - 1 && !can(me, "project.close") && !can(me, "project.correct")) return bad("当前角色没有「结案」权限", 403);
     const last0 = ti === wf.stages.length - 1;
     if (last0) {
+      // 结案校验：遗留问题 / 验收 / 归档 / 欠款登记
       const o = await q("SELECT COUNT(*) n FROM issues WHERE project_id=? AND status<>'closed'", pr.id).first();
-      if (o.n > 0) return bad(`还有 ${o.n} 个问题单没关闭，不能结案`);
+      if (o.n > 0) return bad(`还有 ${o.n} 个问题单没关闭，不能结案（遗留问题需关闭或指定后续负责人和截止）`);
       const ac = await q("SELECT COUNT(*) n FROM acceptances WHERE project_id=?", pr.id).first();
       if (!ac.n) return bad("结案前请先登记验收记录（验收时间、确认人、结果）");
+      // 归档：确认图纸 + 合同资料 + 交接确认（不适用的可标 archive_ok 表示已确认）
+      if (!Number(pr.archive_ok)) {
+        const needDrawing = (parseWf(pr.workflow) || DEFAULT_WORKFLOW).stages.some(s => s.require === "drawing");
+        if (needDrawing && !(await q("SELECT id FROM attachments WHERE entity='project' AND entity_id=? AND kind='drawing'", pr.id).first()))
+          return bad("结案前缺少确认图纸（如不适用，请在结案准备里勾选「资料归档已确认」并说明）");
+        const ho = await q("SELECT COUNT(*) n FROM project_handovers WHERE project_id=? AND status='confirmed'", pr.id).first();
+        const hasContract = await q("SELECT id FROM attachments WHERE entity='project' AND entity_id=? AND kind='contract'", pr.id).first();
+        if (!ho.n && !hasContract)
+          return bad("结案前请先完成交接确认或上传合同资料（如不适用请勾选归档已确认）");
+      }
+      // 欠款：有未收金额必须登记原因/跟进人/下次跟进
+      const cust = await q("SELECT deal_amount,paid_amount FROM customers WHERE id=?", pr.customer_id).first();
+      const outstanding = Math.max(0, Number(cust?.deal_amount || 0) - Number(cust?.paid_amount || 0));
+      if (outstanding > 0.5 && !(Number(pr.close_balance_amount) > 0 || String(pr.close_balance_reason || "").trim()))
+        return bad(`还有欠款 ¥${outstanding} 未收清，结案前请登记欠款金额/原因/跟进人和下次日期（允许带欠款结案）`);
     }
     const need = wf.stages[from]?.require;
     if (forward && need === "drawing" && !(await q("SELECT id FROM attachments WHERE entity='project' AND entity_id=? AND kind='drawing'", pr.id).first()))
@@ -253,7 +305,10 @@ export async function projectRoutes(ctx) {
     if (assignee && !(await isActiveEmployee(env, assignee))) return bad("下一步负责人不存在或已离职");
     const now = nowCN(), note = String(b.note || "").trim().slice(0, 500), reason = String(b.reason || "").trim().slice(0, 200);
     const nextStep = String(b.next_step || "").trim().slice(0, 60) || stageName(wf, to);
-    await q("UPDATE projects SET stage=?, assignee_id=?, next_step=?, updated_at=? WHERE id=?", to, last ? null : assignee, last ? null : nextStep, now, pr.id).run();
+    // 阶段截止：默认=今天+该阶段天数；允许负责人调整并填原因
+    const stageDue = b.stage_due_at ? String(b.stage_due_at).slice(0, 10) : (last ? null : dueAfter(wf.stages[ti]?.days));
+    const stageDueReason = b.stage_due_reason ? String(b.stage_due_reason).trim().slice(0, 200) : null;
+    await q("UPDATE projects SET stage=?, assignee_id=?, next_step=?, updated_at=?, stage_due_at=?, stage_due_reason=? WHERE id=?", to, last ? null : assignee, last ? null : nextStep, now, last ? null : stageDue, stageDueReason, pr.id).run();
     await q("INSERT INTO project_nodes(project_id,kind,note,from_stage,to_stage,reason,actor_id,actor_name,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
       pr.id, forward ? "stage" : "correct", note || null, pr.stage, to, reason || null, me.id, me.name, now).run();
     await audit(env, me, "project", pr.id, forward ? "stage" : "correct", stageName(wf, pr.stage), stageName(wf, to), reason || note);
@@ -349,6 +404,113 @@ export async function projectRoutes(ctx) {
     } catch { }
     return json({ ok: true, version: ver });
   }
+
+  /* ---------- 交接清单：发起 / 确认 / 退回 ---------- */
+  if ((mm = p.match(/^\/projects\/(\d+)\/handover$/)) && m === "POST") {
+    const pr = await loadProject(env, me, Number(mm[1]), can);
+    if (!pr) return bad("项目不存在，或你没有权限查看", 404);
+    if (pr.status !== "active") return bad("项目已取消");
+    if (!can(me, "project.advance") && !can(me, "project.edit")) return bad("当前角色没有发起交接的权限", 403);
+    const b = await body();
+    const wf = parseWf(pr.workflow) || await workflow(env);
+    const from = idxOf(wf, pr.stage), ti = from + 1;
+    if (ti >= wf.stages.length) return bad("已是最后阶段，无需交接");
+    const toUid = Number(b.to_user_id) || 0;
+    if (!toUid) return bad("请选择接收人");
+    if (!(await isActiveEmployee(env, toUid))) return bad("接收人须为在职员工");
+    const toUser = await q("SELECT name FROM users WHERE id=?", toUid).first();
+    const base = checklistFor(pr.stage);
+    if (!base.length) return bad("当前阶段没有配置交接清单");
+    const items = Array.isArray(b.items) ? base.map(x => { const f = b.items.find(y => y.key === x.key) || {}; return { ...x, checked: !!f.checked, na: !!f.na, na_reason: String(f.na_reason || "").slice(0, 120) }; }) : base;
+    const missing = items.filter(x => x.required && !x.checked && !x.na);
+    if (missing.length) return bad("还有必填资料未核对：" + missing.map(x => x.label).join("、") + "（可暂存草稿，但不能完成交接）");
+    const now = nowCN();
+    const note = String(b.note || "").trim().slice(0, 300);
+    const r = await q("INSERT INTO project_handovers(project_id,from_user_id,from_name,to_user_id,to_name,from_stage,to_stage,checklist_json,status,note,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+      pr.id, me.id, me.name, toUid, toUser?.name || "", pr.stage, wf.stages[ti].key, JSON.stringify(items), "pending", note || null, now).run();
+    const hid = Number(r.meta.last_row_id);
+    await q("INSERT INTO project_nodes(project_id,kind,note,from_stage,to_stage,actor_id,actor_name,created_at) VALUES(?,?,?,?,?,?,?,?)",
+      pr.id, "note", "发起交接 → " + (toUser?.name || ""), pr.stage, wf.stages[ti].key, me.id, me.name, now).run();
+    await audit(env, me, "project", pr.id, "handover_request", stageName(wf, pr.stage), toUser?.name || "", note);
+    try { const { notify } = await import("./messaging.js");
+      await notify(env, { to_id: toUid, kind: "handover_pending", project_id: pr.id, title: "待接收交接：" + pr.name,
+        body: me.name + " 向你发起交接（" + stageName(wf, pr.stage) + " → " + stageName(wf, wf.stages[ti].key) + "），请核对资料后确认", next_step: "确认交接", event_key: "handover:" + hid + ":" + toUid });
+    } catch {}
+    return json({ ok: true, id: hid });
+  }
+  if ((mm = p.match(/^\/projects\/(\d+)\/handover\/(\d+)\/(confirm|reject)$/)) && m === "POST") {
+    const pr = await loadProject(env, me, Number(mm[1]), can);
+    if (!pr) return bad("项目不存在，或你没有权限查看", 404);
+    const hid = Number(mm[2]), act = mm[3];
+    const h = await q("SELECT * FROM project_handovers WHERE id=? AND project_id=?", hid, pr.id).first();
+    if (!h) return bad("交接记录不存在", 404);
+    if (h.to_user_id !== me.id && !can(me, "project.correct")) return bad("只有接收人可以确认/退回交接", 403);
+    if (h.status !== "pending") return bad("该交接已是「" + h.status + "」状态");
+    const now = nowCN();
+    const wf = parseWf(pr.workflow) || await workflow(env);
+    if (act === "confirm") {
+      if (pr.stage !== h.from_stage) return bad("项目阶段已变化，该交接已失效，请重新发起");
+      const b = await body();
+      const assignee = Number(b.assignee_id) || pr.owner_id || 0;
+      const tDti = idxOf(wf, h.to_stage);
+      const stageDue = b.stage_due_at ? String(b.stage_due_at).slice(0, 10) : dueAfter(tDti >= 0 ? wf.stages[tDti].days : 3);
+      await q("UPDATE project_handovers SET status='confirmed', decided_at=?, decided_by=? WHERE id=?", now, me.id, hid).run();
+      await q("UPDATE projects SET stage=?, assignee_id=?, next_step=?, stage_due_at=?, updated_at=? WHERE id=?", h.to_stage, assignee || null, stageName(wf, h.to_stage), stageDue, now, pr.id).run();
+      await q("INSERT INTO project_nodes(project_id,kind,note,from_stage,to_stage,actor_id,actor_name,created_at) VALUES(?,?,?,?,?,?,?,?)",
+        pr.id, "stage", "交接确认：" + h.from_name + " → " + me.name, h.from_stage, h.to_stage, me.id, me.name, now).run();
+      await audit(env, me, "project", pr.id, "handover_confirm", stageName(wf, h.from_stage), stageName(wf, h.to_stage), "交接清单确认");
+      try { const { emitEvent, notify } = await import("./messaging.js");
+        await emitEvent(env, { entity: "project", entity_id: pr.id, project_id: pr.id, customer_id: pr.customer_id, actor_id: me.id, actor_name: me.name, actor_role: me.role, action: "handover", summary: "交接确认：" + stageName(wf, h.from_stage) + " → " + stageName(wf, h.to_stage), from_val: stageName(wf, h.from_stage), to_val: stageName(wf, h.to_stage), next_step: stageName(wf, h.to_stage), assignee_id: assignee || null, created_at: now });
+        if (assignee) await notify(env, { to_id: assignee, kind: "project_advance", project_id: pr.id, title: pr.name + " → " + stageName(wf, h.to_stage), body: "交接已确认，轮到你推进", next_step: "推进 / 处理", event_key: "project_advance:" + pr.id + ":" + h.to_stage + ":" + assignee + ":" + now });
+        if (h.from_user_id) await notify(env, { to_id: h.from_user_id, kind: "handover_confirmed", project_id: pr.id, title: "交接已被确认：" + pr.name, body: me.name + " 已确认接收，交接完成", next_step: "知悉", event_key: "handover_ok:" + hid + ":" + h.from_user_id });
+      } catch {}
+      return json({ ok: true, stage: h.to_stage });
+    }
+    const reason = String((await body()).reject_note || "").trim().slice(0, 300);
+    if (!reason) return bad("退回请写明缺项或原因");
+    await q("UPDATE project_handovers SET status='rejected', reject_note=?, decided_at=?, decided_by=? WHERE id=?", reason, now, me.id, hid).run();
+    await audit(env, me, "project", pr.id, "handover_reject", stageName(wf, h.from_stage), stageName(wf, h.to_stage), reason);
+    try { const { notify } = await import("./messaging.js");
+      if (h.from_user_id) await notify(env, { to_id: h.from_user_id, kind: "handover_rejected", project_id: pr.id, title: "交接被退回：" + pr.name, body: me.name + " 退回交接：" + reason, next_step: "补齐资料后重新交接", event_key: "handover_rej:" + hid + ":" + h.from_user_id });
+    } catch {}
+    return json({ ok: true, status: "rejected" });
+  }
+
+  /* ---------- 结案准备：欠款/归档 ---------- */
+  if ((mm = p.match(/^\/projects\/(\d+)\/close-prep$/)) && m === "POST") {
+    const pr = await loadProject(env, me, Number(mm[1]), can);
+    if (!pr) return bad("项目不存在，或你没有权限查看", 404);
+    if (!can(me, "project.close") && !can(me, "project.edit")) return bad("当前角色没有结案准备的权限", 403);
+    const b = await body();
+    const sets = [], args = [];
+    if (b.balance_amount !== undefined) { sets.push("close_balance_amount=?"); args.push(Number(b.balance_amount) || 0); }
+    if (b.balance_reason !== undefined) { sets.push("close_balance_reason=?"); args.push(String(b.balance_reason || "").trim().slice(0, 300) || null); }
+    if (b.balance_owner_id !== undefined) { const oid = Number(b.balance_owner_id) || 0; if (oid && !(await isActiveEmployee(env, oid))) return bad("跟进人须为在职员工"); sets.push("close_balance_owner_id=?"); args.push(oid || null); }
+    if (b.next_follow_at !== undefined) { sets.push("close_next_follow_at=?"); args.push(String(b.next_follow_at || "").slice(0, 10) || null); }
+    if (b.archive_ok !== undefined) { sets.push("archive_ok=?"); args.push(b.archive_ok ? 1 : 0); }
+    if (!sets.length) return bad("没有要更新的内容");
+    sets.push("updated_at=?"); args.push(nowCN());
+    await q("UPDATE projects SET " + sets.join(",") + " WHERE id=?", ...args, pr.id).run();
+    await audit(env, me, "project", pr.id, "close_prep", "", JSON.stringify(b).slice(0, 150), "");
+    return json({ ok: true });
+  }
+
+  /* ---------- 资料附件登记（沿用 attachments） ---------- */
+  if ((mm = p.match(/^\/projects\/(\d+)\/attach$/)) && m === "POST") {
+    const pr = await loadProject(env, me, Number(mm[1]), can);
+    if (!pr) return bad("项目不存在，或你没有权限查看", 404);
+    if (!can(me, "project.edit") && !can(me, "project.drawing")) return bad("当前角色没有上传资料的权限", 403);
+    const b = await body();
+    const kind = String(b.kind || ""); if (!["contract", "acceptance", "other"].includes(kind)) return bad("资料类型不对");
+    const key = String(b.key || ""); if (!key) return bad("请先上传文件");
+    if (!(await q("SELECT key FROM photos WHERE key=? UNION SELECT photo_key FROM deliveries WHERE photo_key=?", key, key).first())) return bad("文件不存在，请重新上传");
+    const now = nowCN();
+    await q("INSERT INTO attachments(entity,entity_id,kind,version,key,mime,size,note,uploaded_by,uploaded_name,created_at) VALUES('project',?,?,?,?,?,?,?,?,?,?)",
+      pr.id, kind, null, key, b.mime || "image/jpeg", Number(b.size) || 0, String(b.note || "").trim().slice(0, 200) || null, me.id, me.name, now).run();
+    await audit(env, me, "project", pr.id, "attach", "", kind, b.note || "");
+    return json({ ok: true });
+  }
+
 
   return null;
 }

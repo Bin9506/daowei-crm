@@ -68,7 +68,7 @@ const canSeeAllProjects = (me) => !!(me?.perms && me.perms["project.view_all"]);
  */
 export async function scanOverdue(env) {
   const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10); // 北京日期
-  let nIssue = 0;
+  let nIssue = 0, nStage = 0;
   try {
     // 逾期工单：有截止日、未关闭、截止日 < 今天
     const due = (await q(env.DB, `SELECT i.id,i.project_id,i.type,i.assignee_id,i.due_at,p.name project_name,c.name cname
@@ -94,6 +94,34 @@ export async function scanOverdue(env) {
         body: `有一项计划（${nd.plan_at}）仍未登记完成`, next_step: "登记完成或改期",
         event_key: `node_overdue:${nd.project_id}:${nd.assignee_id}:${today}` });
     }
+    // 阶段截止逾期：项目的 stage_due_at 已过且未结案
+    try {
+      const stageDue = (await q(env.DB, `SELECT p.id,p.name,p.assignee_id,p.stage_due_at,c.name cname
+        FROM projects p JOIN customers c ON c.id=p.customer_id
+        WHERE p.status='active' AND p.stage_due_at IS NOT NULL AND substr(p.stage_due_at,1,10)<?`, today).all()).results || [];
+      const grace = Number((await q(env.DB, "SELECT v FROM settings WHERE k='overdue_grace_days'").first())?.v || 2);
+      const overdueAt = (await q(env.DB, "SELECT v FROM settings WHERE k='overdue_days'").first())?.v; // unused
+      for (const pp of stageDue) {
+        if (!pp.assignee_id) continue;
+        nStage++;
+        await notify(env, { to_id: pp.assignee_id, kind: "stage_overdue", project_id: pp.id,
+          title: `阶段逾期：${pp.cname || ""} · ${pp.name}`, body: `本阶段截止 ${String(pp.stage_due_at).slice(0,10)} 已过，请尽快推进或说明原因`,
+          next_step: "推进 / 说明", event_key: `stage_overdue:${pp.id}:${pp.assignee_id}:${today}` });
+        // 超宽限：提醒直属负责人 + 店长
+        const dueDate = new Date(String(pp.stage_due_at).slice(0, 10) + "T00:00:00Z");
+        const daysOver = Math.floor((new Date(today + "T00:00:00Z") - dueDate) / 86400e3);
+        if (daysOver >= grace) {
+          const mgr = await q(env.DB, "SELECT e.manager_id, mu.id mgr_uid FROM employees e JOIN employees m ON m.id=e.manager_id JOIN users mu ON mu.id=m.user_id WHERE e.user_id=? AND e.status='active'", pp.assignee_id).first();
+          const targets = new Set();
+          if (mgr && mgr.mgr_uid) targets.add(mgr.mgr_uid);
+          for (const u of await usersByRole(env, ["owner", "manager"])) targets.add(u.id);
+          targets.delete(pp.assignee_id);
+          for (const tid of targets) await notify(env, { to_id: tid, kind: "stage_overdue_escalate", project_id: pp.id,
+            title: `阶段逾期升级：${pp.cname || ""} · ${pp.name}`, body: `负责人已逾期 ${daysOver} 天（宽限 ${grace} 天），请关注`,
+            next_step: "关注 / 协调", event_key: `stage_esc:${pp.id}:${tid}:${today}` });
+        }
+      }
+    } catch { }
     // 汇总通知主管（owner/manager）：今日逾期工单总数
     if (nIssue > 0) {
       const mgrs = await usersByRole(env, ["owner", "manager"]);
@@ -102,7 +130,7 @@ export async function scanOverdue(env) {
         event_key: `overdue_digest:${today}:${u.id}` });
     }
   } catch { /* 扫描失败不影响主流程 */ }
-  return { issues: nIssue, projects: nodes?.length || 0 };
+  return { issues: nIssue, projects: (nodes?.length || 0) + nStage };
 }
 
 export async function messageRoutes(ctx) {
