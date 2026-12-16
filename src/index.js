@@ -41,7 +41,7 @@ function yoyRange(from, to) {
   return { from: s(from), to: s(to) };
 }
 
-import { projectRoutes } from "./projects.js";
+import { projectRoutes, ROLE_PRESETS } from "./projects.js";
 import { issueRoutes } from "./issues.js";
 import { messageRoutes } from "./messaging.js";
 const nowCN = () => new Date(Date.now() + 8 * 3600e3).toISOString().replace("Z", "+08:00").slice(0, 19) + "+08:00";
@@ -234,7 +234,7 @@ async function loadRoles(env, fresh) {
   for (const k of BUILTIN_ROLES) m[k] = { key: k, name: ROLE_NAME[k], builtin: 1, perms: normPerms(DEFAULT_PERMS[k], null) };
   let custom = [], firstRun = false;
   try { const raw = (await one(env, "SELECT v FROM settings WHERE k='roles'"))?.v; if (raw == null) firstRun = true; custom = JSON.parse(raw || "[]"); } catch { custom = []; }
-  if (firstRun) custom = DEFAULT_CUSTOM_ROLES.map(([key, name, base]) => ({ key, name, perms: { ...DEFAULT_PERMS[base] } }));
+  if (firstRun) custom = DEFAULT_CUSTOM_ROLES.map(([key, name, base]) => ({ key, name, perms: { ...DEFAULT_PERMS[base], ...(ROLE_PRESETS[key] || {}) } }));
   for (const r of custom) {
     if (!r || !r.key || m[r.key]) continue;
     // 兼容早期只存 see_all / dele 的角色
@@ -401,7 +401,7 @@ async function api(req, env, url) {
   if (!me) return bad("请先登录", 401);
 
   /* ---- 交付模块：项目 / 阶段 / 节点 / 图纸（src/projects.js）---- */
-  const prj = await projectRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, loadRoles, saveRoles });
+  const prj = await projectRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, loadRoles, saveRoles, DEFAULT_PERMS });
   if (prj) return prj;
   const isr = await issueRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN });
   if (isr) return isr;

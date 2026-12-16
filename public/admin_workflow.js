@@ -71,7 +71,7 @@
   };
 
   window.wfTemplate = function () {
-    openModal(`<div class="card"><h3>载入推荐模板</h3><p class="hint">将用推荐流程覆盖当前设置（缺少的岗位会自动创建：方案 / 深化 / 五金 / 管家）。</p>
+    openModal(`<div class="card"><h3>载入推荐模板</h3><p class="hint">将用推荐流程覆盖当前设置（缺少的岗位会自动创建：方案 / 深化 / 后端 / 管家）。</p>
       <div style="display:flex;gap:8px;margin-top:12px"><button class="pri" onclick="wfTemplateGo()">确认载入</button><button class="ghost" onclick="closeModal()">取消</button></div></div>`);
   };
   window.wfTemplateGo = async function () {

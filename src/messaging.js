@@ -168,6 +168,7 @@ export async function messageRoutes(ctx) {
   /* 五岗位工作台：跨「项目 + 问题单」的我的待办（按职责推导，不按岗位写死） */
   if (p === "/workbench" && m === "GET") {
     const all = canSeeAllProjects(me);
+    const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
     // 待我推进的项目：下一步责任人是我（owner 且非终态）
     const projWhere = all ? "p.status='active' AND p.assignee_id=?" : "p.status='active' AND (p.assignee_id=? OR p.owner_id=?)";
     const projArgs = all ? [me.id] : [me.id, me.id];
@@ -178,6 +179,19 @@ export async function messageRoutes(ctx) {
     const issuesMine = (await q(env.DB, `SELECT i.id,i.project_id,i.type,i.descr,i.status,i.due_at,p.name project_name,c.name cname
       FROM issues i JOIN projects p ON p.id=i.project_id JOIN customers c ON c.id=p.customer_id
       WHERE i.assignee_id=? AND i.status<>'closed' ORDER BY i.due_at IS NULL, i.due_at, i.id DESC LIMIT 50`, me.id).all()).results || [];
+    // 逾期：责任人是我、已过期限且未关闭的工单
+    const overdue = (await q(env.DB, `SELECT i.id,i.project_id,i.type,i.descr,i.status,i.due_at,p.name project_name,c.name cname
+      FROM issues i JOIN projects p ON p.id=i.project_id JOIN customers c ON c.id=p.customer_id
+      WHERE i.assignee_id=? AND i.status<>'closed' AND i.due_at IS NOT NULL AND substr(i.due_at,1,10)<? ORDER BY i.due_at, i.id DESC LIMIT 50`, me.id, today).all()).results || [];
+    // 逾期的项目节点：下一步责任人是我，计划日已过且未完成
+    const overdueProjects = (await q(env.DB, `SELECT p.id,p.name,p.stage,p.next_step,p.due_date,c.name cname, MIN(substr(n.planned_at,1,10)) plan_at
+      FROM projects p JOIN customers c ON c.id=p.customer_id JOIN project_nodes n ON n.project_id=p.id
+      WHERE p.status='active' AND p.assignee_id=? AND n.done_at IS NULL AND n.planned_at IS NOT NULL AND substr(n.planned_at,1,10)<?
+      GROUP BY p.id ORDER BY plan_at LIMIT 50`, me.id, today).all()).results || [];
+    // 我提交的：我提报且未关闭的工单（管家提的售后等）
+    const submitted = (await q(env.DB, `SELECT i.id,i.project_id,i.type,i.descr,i.status,i.due_at,p.name project_name,c.name cname
+      FROM issues i JOIN projects p ON p.id=i.project_id JOIN customers c ON c.id=p.customer_id
+      WHERE i.created_by=? AND i.status<>'closed' ORDER BY i.id DESC LIMIT 50`, me.id).all()).results || [];
     // 待我复核：有复核权且状态=待复核
     let review = [];
     if (can(me, "issue.review")) {
@@ -192,7 +206,7 @@ export async function messageRoutes(ctx) {
         FROM issues i JOIN projects p ON p.id=i.project_id JOIN customers c ON c.id=p.customer_id
         WHERE i.status='pending' ORDER BY i.id DESC LIMIT 50`).all()).results || [];
     }
-    return json({ projects, issues: issuesMine, review, pending,
+    return json({ projects, issues: issuesMine, review, pending, overdue, overdueProjects, submitted,
       can: { review: can(me, "issue.review"), assign: can(me, "issue.assign") } });
   }
 
