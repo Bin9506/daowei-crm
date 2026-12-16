@@ -58,10 +58,10 @@ const dueAfter = (days) => {
 export const TEMPLATE_ROLES = [["gm", "总经理"], ["scheme", "方案"], ["detail", "深化"], ["hw", "后端"], ["butler", "交付"], ["finance", "财务"]];
 // 各岗位的默认权限（在 sales 基线上叠加）：让六岗位流程开箱即用
 export const ROLE_PRESETS = {
-  scheme: { "project.advance": 1, "issue.handle": 1 },
-  detail: { "project.advance": 1, "project.drawing": 1, "issue.handle": 1 },
+  scheme: { "project.assign": 1, "project.advance": 1, "issue.handle": 1 },
+  detail: { "project.assign": 1, "project.advance": 1, "project.drawing": 1, "issue.handle": 1 },
   hw:     { "issue.handle": 1 },
-  butler: { "project.advance": 1, "project.edit": 1, "project.close": 1, "issue.assign": 1, "issue.handle": 1, "issue.review": 1, "issue.close": 1, "issue.view_all": 1 },
+  butler: { "project.assign": 1, "project.advance": 1, "project.edit": 1, "project.close": 1, "issue.assign": 1, "issue.handle": 1, "issue.review": 1, "issue.close": 1, "issue.view_all": 1 },
 };
 
 const parseWf = (s) => { try { const w = JSON.parse(s); return Array.isArray(w.stages) && w.stages.length ? w : null; } catch { return null; } };
@@ -345,7 +345,9 @@ export async function projectRoutes(ctx) {
     const last = ti === wf.stages.length - 1;
     // 下一阶段负责人：手选优先；未选则按「下一阶段岗位」自动查找在职员工（岗位职责驱动）；
     // 都没有则回退订单负责人。老板/管理员不再被强制参与推进。
-    let assignee = Number(b.assignee_id) || 0;
+    // 谁能"安排"由权限决定：有 project.assign 才可指定具体人，否则系统按下一阶段岗位自动分配
+    const canAssign = can(me, "project.assign");
+    let assignee = canAssign ? (Number(b.assignee_id) || 0) : 0;
     if (!assignee && !last) {
       const nextRole = wf.stages[ti]?.role;
       if (nextRole) {
@@ -468,7 +470,8 @@ export async function projectRoutes(ctx) {
     const wf = parseWf(pr.workflow) || await workflow(env);
     const from = idxOf(wf, pr.stage), ti = from + 1;
     if (ti >= wf.stages.length) return bad("已是最后阶段，无需交接");
-    let toUid = Number(b.to_user_id) || 0;
+    const canAssignHo = can(me, "project.assign");
+    let toUid = canAssignHo ? (Number(b.to_user_id) || 0) : 0;
     if (!toUid) {
       // 按下一阶段岗位自动选择接收人
       const nextRole = wf.stages[ti]?.role;

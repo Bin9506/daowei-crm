@@ -29,8 +29,8 @@ const P = { scheme: "pw123456", detail: "pw123456", hw: "pw123456", butler: "pw1
   add(74, "hw1", "后端", "hw", P.hw);
   // 给方案/深化 project.advance，管家 project.close + advance，后端 issue.handle
   db.prepare("INSERT INTO settings(k,v) VALUES('role_overrides',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").run(JSON.stringify({
-    scheme: { "cust.view_all": 0, "project.create": 1, "project.edit": 1, "project.advance": 1, "project.correct": 1, "project.view_all": 1, "issue.handle": 1 },
-    detail: { "cust.view_all": 0, "project.create": 1, "project.edit": 1, "project.advance": 1, "project.correct": 1, "project.drawing": 1, "project.view_all": 1, "issue.handle": 1 },
+    scheme: { "cust.view_all": 0, "project.create": 1, "project.edit": 1, "project.assign": 1, "project.advance": 1, "project.correct": 1, "project.view_all": 1, "issue.handle": 1 },
+    detail: { "cust.view_all": 0, "project.create": 1, "project.edit": 1, "project.assign": 1, "project.advance": 1, "project.correct": 1, "project.drawing": 1, "project.view_all": 1, "issue.handle": 1 },
     hw:     { "cust.view_all": 0, "project.view_all": 1, "issue.handle": 1, "issue.review": 1 },
     butler: { "cust.view_all": 0, "project.edit": 1, "project.advance": 1, "project.correct": 1, "project.close": 1, "project.view_all": 1, "issue.handle": 1, "issue.review": 1, "issue.assign": 1 },
   }));
