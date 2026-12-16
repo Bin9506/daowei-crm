@@ -22,13 +22,15 @@ const nowCN = () => new Date(Date.now() + 8 * 3600e3).toISOString().replace(/\.\
 /** 与 src/index.js 的 hashPw 同算法（PBKDF2-SHA256, 100000 次, 32 字节） */
 function createAccounts(db) {
   const stmt = db.raw.prepare(
-    "INSERT INTO users(id,username,name,role,pass_hash,salt,must_change,active,created_at) VALUES (?,?,?,?,?,?,1,1,?)");
+    "INSERT INTO users(id,username,name,role,pass_hash,salt,must_change,active,created_at) VALUES (?,?,?,?,?,?,?,1,?)");
   const lines = ["# 初始账号（首次登录后请改密码）。此文件只在首次启动时生成一次，请妥善保管。", ""];
   for (const [id, username, name, role] of ACCOUNTS) {
-    const pw = Array.from({ length: 10 }, () => CHARS[crypto.randomInt(CHARS.length)]).join("");
+    // 系统管理员 admin 默认口令固定为 password（可登录后自行修改），不强制改密；其余账号随机生成并强制改密
+    const isAdmin = username === "admin";
+    const pw = isAdmin ? "password" : Array.from({ length: 10 }, () => CHARS[crypto.randomInt(CHARS.length)]).join("");
     const salt = crypto.randomBytes(16);
-    stmt.run(id, username, name, role, hashPw(pw, salt), b64(salt), nowCN());
-    lines.push(`${username}\t${pw}\t${name}\t${role}`);
+    stmt.run(id, username, name, role, hashPw(pw, salt), b64(salt), isAdmin ? 0 : 1, nowCN());
+    lines.push(`${username}\t${pw}\t${name}\t${role}${isAdmin ? "\t(系统管理员默认口令，可自行修改)" : ""}`);
   }
   const file = path.join(path.dirname(db.file), "初始账号.txt");
   fs.writeFileSync(file, lines.join("\n") + "\n");

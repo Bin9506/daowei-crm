@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
 <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png?v=3">
 <link rel="manifest" href="/manifest.json?v=3">
-<link rel="prefetch" href="/app.js?v=9" as="script" fetchpriority="low">
+<link rel="prefetch" href="/app.js?v=10" as="script" fetchpriority="low">
 <style>
 :root{
   --bg:#f6f7f9; --surface:#ffffff; --line:#e6e8ed; --line2:#f0f1f4;
@@ -932,7 +932,7 @@ function ensureApp(){
   if(_appP) return _appP;
   _appP = new Promise((res, rej)=>{
     const sc = document.createElement('script');
-    sc.src = '/app.js?v=9';
+    sc.src = '/app.js?v=10';
 
 sc.onload = ()=>{ res(); const aw = document.createElement('script'); aw.src = '/admin_workflow.js'; document.head.appendChild(aw); const iss = document.createElement('script'); iss.src = '/issues.js'; document.head.appendChild(iss); };
     sc.onerror = ()=>{ _appP = null; rej(new Error('应用脚本加载失败，请刷新重试')); };

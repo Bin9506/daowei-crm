@@ -1013,11 +1013,12 @@ function askAddUser(){
   <div class="row"><div><label>登录账号 *</label><input id="auName" autocapitalize="none" placeholder="拼音，如 zhaoliu"></div>
     <div><label>姓名 *</label><input id="auReal" placeholder="赵六"></div>
     <div><label>角色</label><select id="auRole">${roleOptions()}</select></div></div>
-  <label>初始密码（8 位，员工首次登录后须改密）</label><div style="display:flex;gap:8px"><input id="auPw" value="${genPw()}" readonly style="flex:1"><button class="sm" onclick="copyPw()">复制</button></div>
+  <label>初始密码（至少 6 位，可自己改；员工首次登录后须改密）</label><div style="display:flex;gap:8px"><input id="auPw" value="${genPw()}" style="flex:1"><button class="sm" onclick="regenPw()">随机</button><button class="sm" onclick="copyPw()">复制</button></div>
   <p class="hint" style="margin-top:8px">账号密码请当面告知员工，首次登录后让他自己改。</p>
   <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="addUserGo()">创建</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
 }
 function genPw(){ const c='abcdefghjkmnpqrstuvwxyz23456789'; return Array.from({length:8},()=>c[Math.floor(Math.random()*c.length)]).join(''); }
+function regenPw(){ const el=$('#auPw'); if(el) el.value=genPw(); }
 function copyPw(){ const v=$('#auPw').value; (navigator.clipboard?navigator.clipboard.writeText(v):Promise.reject()).then(()=>toast('口令已复制','ok')).catch(()=>{ $('#auPw').select(); toast('请长按选中后复制','warn'); }); }
 /* 可分配的角色：排除老板/管理员(锁定)，且只列出权限低于自己的（后端同规则，防止越权建号） */
 const ROLE_RANK_FE = { sales: 1, manager: 2, owner: 3, admin: 4 };
@@ -1028,8 +1029,10 @@ function roleOptions(selected){
 }
 async function addUserGo(){
   const username = ($('#auName').value||'').trim().toLowerCase(), name = ($('#auReal').value||'').trim();
+  const pw = ($('#auPw').value||'').trim();
   if(!username||!name){ toast('账号和姓名都要填', 'bad'); return; }
-  try{ await api('/users', {method:'POST', body:JSON.stringify({username, name, role:$('#auRole').value, password:$('#auPw').value})});
+  if(pw.length<6){ toast('密码至少 6 位', 'bad'); return; }
+  try{ await api('/users', {method:'POST', body:JSON.stringify({username, name, role:$('#auRole').value, password:pw})});
     toast('已创建', 'ok'); closeModal(); viewAdmin($('#view'));
   }catch(e){ toast(e.message, 'bad'); }
 }
