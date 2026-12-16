@@ -307,7 +307,7 @@ async function viewList(v){
     <td class="hm" data-l="渠道"><span class="chan">${esc(c.channel||'—')}</span></td>
     <td class="hm" data-l="阶段"><span class="tag ${stageCls(c.stage)}">${esc(c.stage)}</span></td>
     <td class="hm" data-l="意向">${c.grade?`<span class="grade ${esc(c.grade)}">${esc(c.grade)}</span>`:'<span class="hint">—</span>'}</td>
-    <td class="hm" data-l="负责人">${esc(c.owner_name||'—')}</td>
+    <td class="hm" data-l="负责人">${person(c.owner_name||'未分配', 22, c.owner_avatar)}</td>
     <td class="hm" data-l="报价">${moneyOr(c.quote_amount) ? '¥'+money(c.quote_amount) : '<span class="hint">—</span>'}</td>
     <td class="hm" data-l="下次跟进" ${od?'style="color:var(--bad);font-weight:600"':''}>${c.next_follow_at?(od?'逾期 ':'')+dt(c.next_follow_at):'—'}</td></tr>`;}).join('')}
   </tbody></table>
@@ -332,7 +332,7 @@ async function viewWarn(v){
     ${due.length?`<table class="mob"><thead><tr><th>客户</th><th>负责人</th><th>已空闲</th><th>操作</th></tr></thead><tbody>
     ${due.map(c=>`<tr style="--sc:#d97706"><td class="t" data-l="客户"><b>${esc(c.name)}</b>
         <span class="sub">${[esc(c.community||''), esc(c.stage||''), esc(c.owner_name||'未分配')].filter(Boolean).join(' · ')}</span></td>
-      <td class="hm" data-l="负责人">${esc(c.owner_name||'—')}</td>
+      <td class="hm" data-l="负责人">${person(c.owner_name||'未分配', 22, c.owner_avatar)}</td>
       <td class="hm" data-l="已空闲"><b style="${c.idle_days>=wd-1?'color:var(--bad)':''}">${c.idle_days||0}</b> 天 / ${wd} 天</td>
       <td class="hm" data-l="操作"><button class="sm pri" onclick="openCust(${c.id})">去跟进</button></td></tr>`).join('')}</tbody></table>`
     :emptyBox('没有快到期要进蓄水池的客户')}
@@ -713,7 +713,7 @@ async function custTab(t){
       </div>
       <button class="ghost" style="flex:0 0 auto;width:36px;height:36px;padding:0;border-radius:9px;color:var(--mut);font-size:16px;line-height:1" onclick="closeModal()">✕</button>
     </div>
-    <p class="hint" style="margin:10px 0 0;line-height:1.7">${esc(c.phone||'未填电话')}${c.address?' · '+esc(c.address):''}<br>负责人 ${esc(c.owner_name||'未分配')} · 录入 ${dt(c.created_at)}${c.next_follow_at?' · 下次跟进 '+dt(c.next_follow_at):''}</p>
+    <p class="hint" style="margin:10px 0 0;line-height:1.7">${esc(c.phone||'未填电话')}${c.address?' · '+esc(c.address):''}<br>销售 ${person(c.owner_name||'未分配', 22, c.owner_avatar)} · 录入 ${dt(c.created_at)}${c.next_follow_at?' · 下次跟进 '+dt(c.next_follow_at):''}</p>
     <div class="kpis money" style="margin:12px 0 0">
       <div class="kpi"><div class="l">报价</div><div class="v">¥${money(c.quote_amount)}</div></div>
       <div class="kpi"><div class="l">成交</div><div class="v">¥${money(c.deal_amount)}</div></div>
@@ -1186,24 +1186,25 @@ async function saveSettings(){
 }
 /* ===== 50 个可爱头像（DIY）===== */
 const AVATARS = [
-  ['cat','🐱','#ffe6cc','#ffb877'], ['dog','🐶','#e0f2fe','#7dd3fc'], ['bear','🐻','#fde7d3','#d6a06a'],
-  ['panda','🐼','#f1f5f9','#cbd5e1'], ['rabbit','🐰','#ffe4ef','#ffa7c4'], ['fox','🦊','#ffedd5','#fdba74'],
-  ['koala','🐨','#e7e9ee','#a8b0bd'], ['tiger','🐯','#ffedd5','#fb923c'], ['lion','🦁','#fef3c7','#fbbf24'],
-  ['cow','🐮','#f8fafc','#dbe3ee'], ['pig','🐷','#ffe4ef','#f9a8d4'], ['frog','🐸','#dcfce7','#86efac'],
-  ['monkey','🐵','#fde7d3','#e2b07a'], ['chick','🐥','#fef9c3','#fde047'], ['penguin','🐧','#e0f2fe','#93c5fd'],
-  ['octopus','🐙','#ffe4ef','#f472b6'], ['unicorn','🦄','#ede9fe','#c4b5fd'], ['dolphin','🐬','#e0f2fe','#60a5fa'],
-  ['whale','🐳','#dbeafe','#93c5fd'], ['turtle','🐢','#dcfce7','#4ade80'], ['bunny2','🐇','#fce7f3','#f9a8d4'],
-  ['hamster','🐹','#fde7d3','#fcd34d'], ['owl','🦉','#f1f5f9','#94a3b8'], ['bee','🐝','#fef9c3','#facc15'],
-  ['ladybug','🐞','#fee2e2','#f87171'], ['butterfly','🦋','#e0f2fe','#a78bfa'], ['snail','🐌','#f5f0e6','#c9b79c'],
-  ['crab','🦀','#fee2e2','#fb7185'], ['fish','🐠','#e0f2fe','#22d3ee'], ['sheep','🐑','#f8fafc','#dbe3ee'],
-  ['hedgehog','🦔','#fde7d3','#c6a17a'], ['deer','🦌','#fde7d3','#d19a5c'], ['swan','🦢','#f8fafc','#e2e8f0'],
-  ['flamingo','🦩','#ffe4ef','#fb93c5'], ['parrot','🦜','#dcfce7','#34d399'], ['dino','🦖','#dcfce7','#4ade80'],
-  ['star','⭐','#fef9c3','#fbbf24'], ['heart','💗','#ffe4ef','#fb7185'], ['flower','🌸','#ffe4ef','#f9a8d4'],
-  ['sun','🌞','#fef3c7','#fbbf24'], ['moon','🌙','#ede9fe','#a78bfa'], ['rainbow','🌈','#e0f2fe','#a5b4fc'],
-  ['clover','🍀','#dcfce7','#4ade80'], ['peach','🍑','#ffe4ef','#fb923c'], ['strawberry','🍓','#fee2e2','#f87171'],
-  ['watermelon','🍉','#dcfce7','#fb7185'], ['avocado','🥑','#dcfce7','#84cc16'], ['donut','🍩','#fde7d3','#f0abfc'],
-  ['cupcake','🧁','#fce7f3','#f9a8d4'], ['crown','👑','#fef3c7','#fbbf24'],
+  ['man1','👨','#e0f2fe','#7dd3fc'], ['man2','👨‍🦱','#dbeafe','#93c5fd'], ['man3','👨‍🦰','#fde7d3','#fdba74'],
+  ['man4','👨‍🦳','#f1f5f9','#cbd5e1'], ['man5','👨‍🦲','#e7e9ee','#a8b0bd'], ['man6','🧑🏻','#ede9fe','#c4b5fd'],
+  ['woman1','👩','#ffe4ef','#f9a8d4'], ['woman2','👩‍🦰','#fde7d3','#fb923c'], ['woman3','👩‍🦱','#fce7f3','#f9a8d4'],
+  ['woman4','👩‍🦳','#f1f5f9','#cbd5e1'], ['woman5','👩‍🦲','#e7e9ee','#a8b0bd'], ['woman6','🧕','#ede9fe','#c4b5fd'],
+  ['girl1','👧','#ffe4ef','#f9a8d4'], ['girl2','👧🏻','#fce7f3','#fbcfe8'], ['boy1','👦','#e0f2fe','#93c5fd'],
+  ['boy2','👦🏽','#fde7d3','#fcd34d'], ['baby','👶','#fef3c7','#fde68a'], ['grandpa','👴','#f1f5f9','#cbd5e1'],
+  ['grandma','👵','#f1f5f9','#e2e8f0'], ['office','🧑‍💼','#e0f2fe','#93c5fd'], ['wrench','🧑‍🔧','#fde7d3','#fdba74'],
+  ['painter','🧑‍🎨','#f3e8ff','#c4b5fd'], ['coder','🧑‍💻','#e0f2fe','#7dd3fc'], ['cook','🧑‍🍳','#f8fafc','#cbd5e1'],
+  ['farmer','🧑‍🌾','#dcfce7','#86efac'], ['teacher','🧑‍🏫','#ede9fe','#c4b5fd'], ['doctor','🧑‍⚕️','#e0f2fe','#a5f3fc'],
+  ['police','👮','#dbeafe','#93c5fd'], ['guard','💂','#e7e9ee','#a8b0bd'], ['santa','🎅','#fee2e2','#fca5a5'],
+  ['mrsclaus','🤶','#ffe4ef','#f9a8d4'], ['hero','🦸','#ede9fe','#c4b5fd'], ['heroine','🦸‍♀️','#fce7f3','#f9a8d4'],
+  ['ninja','🥷','#e7e9ee','#94a3b8'], ['detective','🕵️','#e7e9ee','#cbd5e1'], ['astro','🧑‍🚀','#e0f2fe','#a5b4fc'],
+  ['pilot','🧑‍✈️','#e0f2fe','#93c5fd'], ['sci','🧑‍🔬','#e0f2fe','#a5f3fc'], ['mteacher','👨‍🏫','#ede9fe','#c4b5fd'],
+  ['fteacher','👩‍🏫','#fce7f3','#f9a8d4'], ['martist','👨‍🎨','#f3e8ff','#c4b5fd'], ['fartist','👩‍🎨','#ffe4ef','#f9a8d4'],
+  ['mchef','👨‍🍳','#f8fafc','#cbd5e1'], ['fchef','👩‍🍳','#fef3c7','#fde68a'], ['mfix','👨‍🔧','#fde7d3','#fdba74'],
+  ['ffix','👩‍🔧','#fef3c7','#fcd34d'], ['builder','👷','#fef3c7','#fde047'], ['buildress','👷‍♀️','#fef9c3','#fde047'],
+  ['mfarm','👨‍🌾','#dcfce7','#86efac'],
 ];
+
 const AV_MAP = Object.fromEntries(AVATARS.map(([id,emo,light,dark])=>[id,{emo,light,dark}]));
 const AV_COLORS = ['#2f6bff','#0c9d3f','#7a2fd6','#d97706','#0d9488','#dc3227','#475467','#0891b2'];
 function avColor(name){ const s = String(name||'?'); let h = 0; for (let i=0;i<s.length;i++) h = (h*31 + s.charCodeAt(i)) % 100000; return AV_COLORS[h % AV_COLORS.length]; }
@@ -1860,7 +1861,7 @@ async function projTab(t){
 function custProjCard(c){
   const ps = c.projects || [];
   return `<div class="card" style="margin-bottom:12px"><h3 style="justify-content:space-between"><span>交付项目 · ${ps.length}</span>${hasPerm('project.create')?`<button class="sm pri" style="margin-left:auto" onclick="askNewProject(${c.id})">＋ 创建交付项目</button>`:''}</h3>
-    ${ps.map(p=>`<button class="prow" onclick="openProj(${p.id})"><div class="l1"><b>${esc(p.name)}</b><span class="tag ${p.status==='active'?'acc':'risk'}">${p.status==='active'?esc(projStage(S.workflow,p.stage)):'已取消'}</span></div><div class="l2"><span>负责人 ${esc(p.owner_name||'—')}</span><span>下一步 ${esc(p.next_step||'—')}</span></div></button>`).join('')||'<p class="hint">签约后在这里创建交付项目，接手的人不用翻微信群。</p>'}
+    ${ps.map(p=>`<button class="prow" onclick="openProj(${p.id})"><div class="l1"><b>${esc(p.name)}</b><span class="tag ${p.status==='active'?'acc':'risk'}">${p.status==='active'?esc(projStage(S.workflow,p.stage)):'已取消'}</span></div><div class="l2"><span class="tag acc">${esc(p.stage_name||'')}</span>${person(p.current_name||p.owner_name, 20, p.current_avatar||p.owner_avatar)}<span>下一步 ${esc(p.next_step||'—')}</span></div></button>`).join('')||'<p class="hint">签约后在这里创建交付项目，接手的人不用翻微信群。</p>'}
   </div>`;
 }
 async function askNewProject(cid){

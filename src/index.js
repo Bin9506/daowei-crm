@@ -328,16 +328,32 @@ async function loadCustomer(env, me, id) {
   const c = await one(env, "SELECT * FROM customers WHERE id=? AND deleted_at IS NULL", id);
   if (!c) return null;
   if (isSales(me) && c.owner_id !== me.id) return null;
-  const owner = c.owner_id ? await one(env, "SELECT id,name FROM users WHERE id=?", c.owner_id) : null;
+  const owner = c.owner_id ? await one(env, "SELECT id,name,avatar FROM users WHERE id=?", c.owner_id) : null;
   const [quotes, payments, followups, deliveries, logs, projects] = await Promise.all([
     all(env, "SELECT * FROM quotes WHERE customer_id=? ORDER BY seq,id", id),
     all(env, "SELECT * FROM payments WHERE customer_id=? ORDER BY pay_date,id", id),
     all(env, "SELECT f.*,u.name uname FROM followups f LEFT JOIN users u ON u.id=f.user_id WHERE f.customer_id=? ORDER BY f.at DESC,f.id DESC", id),
     all(env, "SELECT * FROM deliveries WHERE customer_id=? ORDER BY at DESC,id DESC", id),
     all(env, "SELECT * FROM audit WHERE entity='customer' AND entity_id=? ORDER BY id DESC LIMIT 30", id),
-    all(env, "SELECT p.id,p.name,p.stage,p.status,p.owner_id,o.name owner_name,p.next_step,p.due_date FROM projects p LEFT JOIN users o ON o.id=p.owner_id WHERE p.customer_id=? ORDER BY p.id DESC", id),
+    all(env, `SELECT p.id,p.name,p.stage,p.status,p.owner_id,p.assignee_id,p.workflow,o.name owner_name,o.avatar owner_avatar,a.name assignee_name,a.avatar assignee_avatar,p.next_step,p.due_date
+      FROM projects p LEFT JOIN users o ON o.id=p.owner_id LEFT JOIN users a ON a.id=p.assignee_id WHERE p.customer_id=? ORDER BY p.id DESC`, id),
   ]);
-  return { ...c, owner_name: owner?.name || null, quotes, payments, followups, deliveries, audit: logs, projects };
+  // 关联订单：补当前阶段岗位名与责任人头像（前端直接展示）
+  let wf = null;
+  try { const w = await one(env, "SELECT v FROM settings WHERE k='workflow'"); wf = w ? JSON.parse(w.v) : null; } catch { wf = null; }
+  const stageRoleName = (project, key) => {
+    let stages = [];
+    try { const pw = project.workflow ? JSON.parse(project.workflow) : null; if (pw && Array.isArray(pw.stages)) stages = pw.stages; } catch { }
+    if (!stages.length && wf && Array.isArray(wf.stages)) stages = wf.stages;
+    const st = stages.find(x => x.key === key);
+    return st ? st.name : key;
+  };
+  const projectsOut = (projects || []).map(p => ({ ...p,
+    stage_name: stageRoleName(p, p.stage),
+    current_name: p.assignee_name || p.owner_name || null,
+    current_avatar: p.assignee_avatar || p.owner_avatar || null,
+  }));
+  return { ...c, owner_name: owner?.name || null, owner_avatar: owner?.avatar || null, quotes, payments, followups, deliveries, audit: logs, projects: projectsOut };
 }
 
 /* ---------------- 池子流转 ---------------- */
@@ -494,7 +510,7 @@ async function api(req, env, url) {
   if (p === "/customers" && m === "GET") {
     const qs = url.searchParams;
     const sc = scope(me);
-    let sql = "SELECT c.*,u.name owner_name FROM customers c LEFT JOIN users u ON u.id=c.owner_id WHERE 1=1 AND c.deleted_at IS NULL" + sc.sql;
+    let sql = "SELECT c.*,u.name owner_name,u.avatar owner_avatar FROM customers c LEFT JOIN users u ON u.id=c.owner_id WHERE 1=1 AND c.deleted_at IS NULL" + sc.sql;
     const args = [...sc.args];
     if (qs.get("stage")) { sql += " AND c.stage=?"; args.push(qs.get("stage")); }
     if (qs.get("pool")) { sql += " AND c.pool=?"; args.push(qs.get("pool")); }
