@@ -41,6 +41,7 @@ function yoyRange(from, to) {
   return { from: s(from), to: s(to) };
 }
 
+import { projectRoutes } from "./projects.js";
 const nowCN = () => new Date(Date.now() + 8 * 3600e3).toISOString().replace("Z", "+08:00").slice(0, 19) + "+08:00";
 const dayCN = (d = 0) => new Date(Date.now() + 8 * 3600e3 - d * 86400e3).toISOString().slice(0, 10);
 const json = (o, status = 200, headers = {}) => {
@@ -165,6 +166,13 @@ const PERM_DEF = [
   { g: "管理", k: "audit.view", n: "看操作日志" },
   { g: "管理", k: "user.manage", n: "人员管理", d: "加人、改人、停用、重置密码" },
   { g: "管理", k: "role.manage", n: "角色管理" },
+  { g: "交付", k: "project.view_all", n: "看全部交付项目", d: "不勾＝只看自己负责或参与的项目" },
+  { g: "交付", k: "project.create", n: "创建交付项目" },
+  { g: "交付", k: "project.edit", n: "编辑交付项目", d: "资料、送货安装计划与完成、备注" },
+  { g: "交付", k: "project.advance", n: "推进交付阶段" },
+  { g: "交付", k: "project.correct", n: "更正阶段", d: "跳阶或回退，须填原因" },
+  { g: "交付", k: "project.drawing", n: "发布确认图纸版本" },
+  { g: "交付", k: "project.cancel", n: "取消交付项目" },
 ];
 const PERM_KEYS = PERM_DEF.map(x => x.k);
 const allPerms = () => Object.fromEntries(PERM_KEYS.map(k => [k, 1]));
@@ -173,10 +181,12 @@ const DEFAULT_PERMS = {
   admin: allPerms(),
   manager: { "cust.view_all": 1, "cust.create": 1, "cust.edit": 1, "cust.edit_other": 1, "cust.phone": 1,
     "fu.other": 1, "deal.quote": 1, "deal.pay": 1, "deal.deliver": 1, "cust.assign": 1, "cust.pool": 1,
-    "cust.claim": 1, "cust.del": 0, "stats.view": 1, "audit.view": 0, "user.manage": 0, "role.manage": 0 },
+    "cust.claim": 1, "cust.del": 0, "stats.view": 1, "audit.view": 0, "user.manage": 0, "role.manage": 0,
+    "project.view_all": 1, "project.create": 1, "project.edit": 1, "project.advance": 1, "project.correct": 1, "project.drawing": 1, "project.cancel": 1 },
   sales: { "cust.view_all": 0, "cust.create": 1, "cust.edit": 1, "cust.edit_other": 0, "cust.phone": 1,
     "fu.other": 0, "deal.quote": 1, "deal.pay": 1, "deal.deliver": 0, "cust.assign": 0, "cust.pool": 0,
-    "cust.claim": 1, "cust.del": 0, "stats.view": 1, "audit.view": 0, "user.manage": 0, "role.manage": 0 },
+    "cust.claim": 1, "cust.del": 0, "stats.view": 1, "audit.view": 0, "user.manage": 0, "role.manage": 0,
+    "project.view_all": 0, "project.create": 1, "project.edit": 1, "project.advance": 0, "project.correct": 0, "project.drawing": 0, "project.cancel": 0 },
 };
 const normPerms = (p, base) => {
   const out = {};
@@ -251,14 +261,15 @@ async function loadCustomer(env, me, id) {
   if (!c) return null;
   if (isSales(me) && c.owner_id !== me.id) return null;
   const owner = c.owner_id ? await one(env, "SELECT id,name FROM users WHERE id=?", c.owner_id) : null;
-  const [quotes, payments, followups, deliveries, logs] = await Promise.all([
+  const [quotes, payments, followups, deliveries, logs, projects] = await Promise.all([
     all(env, "SELECT * FROM quotes WHERE customer_id=? ORDER BY seq,id", id),
     all(env, "SELECT * FROM payments WHERE customer_id=? ORDER BY pay_date,id", id),
     all(env, "SELECT f.*,u.name uname FROM followups f LEFT JOIN users u ON u.id=f.user_id WHERE f.customer_id=? ORDER BY f.at DESC,f.id DESC", id),
     all(env, "SELECT * FROM deliveries WHERE customer_id=? ORDER BY at DESC,id DESC", id),
     all(env, "SELECT * FROM audit WHERE entity='customer' AND entity_id=? ORDER BY id DESC LIMIT 30", id),
+    all(env, "SELECT p.id,p.name,p.stage,p.status,p.owner_id,o.name owner_name,p.next_step,p.due_date FROM projects p LEFT JOIN users o ON o.id=p.owner_id WHERE p.customer_id=? ORDER BY p.id DESC", id),
   ]);
-  return { ...c, owner_name: owner?.name || null, quotes, payments, followups, deliveries, audit: logs };
+  return { ...c, owner_name: owner?.name || null, quotes, payments, followups, deliveries, audit: logs, projects };
 }
 
 /* ---------------- 池子流转 ---------------- */
@@ -292,7 +303,7 @@ async function runPools(env, actor) {
 }
 
 /* ---------------- 备份 ---------------- */
-const BACKUP_TABLES = ["users", "customers", "quotes", "payments", "followups", "deliveries", "settings", "audit", "photos"];
+const BACKUP_TABLES = ["users", "customers", "quotes", "payments", "followups", "deliveries", "settings", "audit", "photos", "projects", "project_nodes", "attachments", "issues", "issue_logs"];
 async function makeBackup(env, kind) {
   const dump = { app: "keflow", at: nowCN(), kind, tables: {} };
   for (const t of BACKUP_TABLES) {
@@ -368,6 +379,10 @@ async function api(req, env, url) {
 
   if (!me) return bad("请先登录", 401);
 
+  /* ---- 交付模块：项目 / 阶段 / 节点 / 图纸（src/projects.js）---- */
+  const prj = await projectRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, loadRoles, saveRoles });
+  if (prj) return prj;
+
   if (p === "/logout" && m === "POST") {
     await run(env, "DELETE FROM sessions WHERE token=?", cookie(req, "sid"));
     return json({ ok: true }, 200, { "set-cookie": "sid=; Path=/; Max-Age=0" });
@@ -377,6 +392,7 @@ async function api(req, env, url) {
     const names = Object.fromEntries(Object.values(roles).map(r => [r.key, r.name]));
     const [channels, brand] = await Promise.all([loadChannels(env), brandOf(env)]);
     return json({ user: { ...me }, stages: STAGES, channels, brand, pools: POOLS, roles: names,
+      workflow: (await projectRoutes({ req, env, url, p: "/workflow", m: "GET", me, can, json, bad })).workflow,
       roles_meta: Object.values(roles).filter(r => r.key !== "admin").map(r => ({ ...r, nperm: permCount(r), locked: PERM_LOCKED.includes(r.key), builtin: BUILTIN_ROLES.includes(r.key) })),
       perm_def: PERM_DEF, my_perms: me.perms, my_rank: rankOf(roles, me.role), builtin: BUILTIN_ROLES });
   }

@@ -64,7 +64,7 @@ export function migrate(db, baseDir) {
     const n = Number(f.match(/^(\d+)/)[1]);
     if (n <= v) continue;
     const sql = fs.readFileSync(path.join(dir, f), "utf8");
-    for (const stmt of sql.split(/;\s*(?:\r?\n|$)/).map((s) => s.trim()).filter((s) => s && !s.startsWith("--"))) {
+    for (const stmt of sql.split(/;\s*(?:\r?\n|$)/).map((s) => s.replace(/^[ \t]*--.*$/gm, "").trim()).filter(Boolean)) {
       try { db.raw.exec(stmt); }
       catch (e) { if (!/duplicate column name|already exists/i.test(e.message)) throw new Error(`${f}: ${e.message}`); }
     }
