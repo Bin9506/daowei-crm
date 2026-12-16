@@ -1,5 +1,5 @@
-const TABS = [['home','工作台'],['list','客户'],['proj','订单交付'],['warn','待办'],['stats','统计'],['finance','财务'],['admin','人事与设置']];
-const NAV = [['业务',['home','list','proj','warn']],['分析',['stats']],['财务',['finance']],['系统',['admin']]];
+const TABS = [['home','工作台'],['list','客户'],['proj','订单交付'],['issues','售后'],['warn','待办'],['stats','统计'],['finance','财务'],['admin','人事与设置']];
+const NAV = [['业务',['home','list','proj','issues','warn']],['分析',['stats']],['财务',['finance']],['系统',['admin']]];
 const POOLTAG = {'正常':'','待跟进':'s2','蓄水池':'s1','无效':'s4'};
 const poolTag = p => POOLTAG[p] || '';
 
@@ -1951,6 +1951,8 @@ async function renderWorkbench(){
   const finFn=f=>`<div class="ti" onclick="go('finance')"><b>${esc(f.cname||'')} · ${esc(f.name)}</b><span>合同 ¥${money(f.contract_amount)} · 已收 ¥${money(f.paid)} · 欠 ¥${money((f.contract_amount||0)-(f.paid||0))}</span></div>`;
   const refundFn=r=>`<div class="ti" onclick="go('finance')"><b>${esc(r.customer_name||'')}${r.project_name?' · '+esc(r.project_name):''}</b><span>退款 ¥${money(r.amount)} · ${esc(r.reason||'')} · ${esc(r.requested_name||'')}</span></div>`;
   const pool = {
+    helper:      sec('我协同的售后', '#7a2fd6', w.helperIssues, issueFn),
+    handovers:   sec('待我确认的交接', '#2f6bff', w.handoversPending, handoverFn),
     transfers:   sec('待我确认的转交', '#0d9488', w.transfers, transferFn),
     refunds:     sec('待审批退款', '#dc3227', w.refundsPending, refundFn),
     finance:     sec('待收款/对账', '#0d9488', w.finance, finFn),
@@ -1962,7 +1964,7 @@ async function renderWorkbench(){
     pending:     sec('待派单', '#dc3227', w.pending, issueFn),
     submitted:   sec(rec.submittedTitle||'我提交的', '#0d9488', w.submitted, issueFn),
   };
-  const blocks = pool.handovers + pool.transfers + pool.refunds + pool.finance + rec.order.map(k=>pool[k]).filter(Boolean).join('');
+  const blocks = (pool.helper||'') + (pool.handovers||'') + (pool.transfers||'') + (pool.refunds||'') + (pool.finance||'') + rec.order.map(k=>pool[k]).filter(Boolean).join('');
   return blocks ? `<div class="card" style="margin-top:12px"><h3>我的待办 <span class="hint" style="font-weight:400">轮到你的活，办完自动消失</span></h3><div class="todo-grid">${blocks}</div></div>` : '';
 }
 
@@ -2295,4 +2297,75 @@ async function eventsAllMore(reset){
   if (box) box.innerHTML = EV_ALL.rows.length ? EV_ALL.rows.map(evtLine).join('') : '<p class="hint">暂无动态</p>';
   const more = document.getElementById('evAllMore');
   if (more) more.innerHTML = EV_ALL.hasMore ? '<button class="sm" onclick="eventsAllMore()">加载更多</button>' : '<span class="hint">已显示全部 ' + EV_ALL.rows.length + ' 条</span>';
+}
+
+/* ================= 售后（问题单）总览 ================= */
+async function viewIssues(v){
+  v.innerHTML = '<p class="hint">加载中…</p>';
+  const f = S.cache.issF = S.cache.issF || { status: 'open', type: '', assignee: '', helper: '', overdue: '', q: '', from: '', to: '', page: 0, scope: 'all' };
+  const canAll = hasPerm('issue.view_all');
+  if (!canAll) f.scope = 'mine';
+  const qs = new URLSearchParams();
+  for (const k of ['status','type','assignee','helper','overdue','q','from','to','page','scope']) if (f[k] !== '' && f[k] != null) qs.set(k, f[k]);
+  let list, stats = null, assignees = [];
+  try{ list = await api('/issues/list?' + qs); }catch(e){ v.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  if (canAll) { try{ const sq = new URLSearchParams(); if(f.from) sq.set('from', f.from); if(f.to) sq.set('to', f.to); stats = await api('/issues/stats?' + sq); }catch(e){} }
+  try{ assignees = (await api('/assignees')).rows; }catch(e){}
+  const rows = list.rows || [], total = list.total || 0, today = list.today || isToday();
+  const opt = (items, cur) => items.map(([val, lab]) => `<option value="${val}" ${String(cur) === String(val) ? 'selected' : ''}>${esc(lab)}</option>`).join('');
+  const statusOpts = [['open','未关闭'],['pending','待派单'],['assigned','待接单'],['working','处理中'],['review','待复核'],['closed','已关闭'],['','全部']];
+  const typeSet = [...new Set((stats ? stats.byType.map(x=>x.type) : rows.map(r=>r.type)).filter(Boolean))];
+  const userOpts = (extra) => extra.concat(assignees.map(u => [u.id, u.name + (u.position ? '（'+u.position+'）' : '')]));
+  const kpi = (val, label, color, bg) => kpiCard(val, label, KIC.warn, color, bg);
+  const statsHtml = stats ? `<div class="kpis">
+      ${kpi(stats.open, '未关闭', '#2f6bff', '#eef4ff')}
+      ${kpi(stats.overdue, '逾期', '#dc3227', '#fff0ee')}
+      ${kpi(stats.byStatus.review, '待复核', '#7a2fd6', '#f3e9ff')}
+      ${kpi(stats.byStatus.pending, '待派单', '#d97706', '#fff5e6')}
+      ${kpi(stats.closed, '已关闭', '#0c9d3f', '#e8f8ee')}
+      ${kpi(stats.closedRate + '%', '关闭率', '#0d9488', '#e6fffb')}
+      ${kpi(stats.avgCloseHours + 'h', '平均处理时长', '#475467', '#f2f4f7')}
+    </div>
+    <div class="two" style="margin-top:12px">
+      <div class="card"><h3>按类型 <span class="hint" style="font-weight:400">未关闭 / 逾期</span></h3>
+        ${(stats.byType||[]).map(t => `<div class="chips" style="margin:4px 0"><span class="chip">${esc(t.type)} <b>${t.n}</b> · 未关 <b style="color:${t.open?'#dc3227':'#0c9d3f'}">${t.open}</b>${t.overdue?' · 逾期 '+t.overdue:''}</span></div>`).join('') || '<p class="hint">暂无</p>'}</div>
+      <div class="card"><h3>按主责（交付） <span class="hint" style="font-weight:400">未关闭 / 已关闭 / 逾期</span></h3>
+        ${(stats.byAssignee||[]).map(t => `<div class="chips" style="margin:4px 0"><span class="chip">${esc(t.name)} <b>${t.n}</b> · 未关 <b style="color:${t.open?'#dc3227':'#0c9d3f'}">${t.open}</b> · 已关 ${t.closed}${t.overdue?' · 逾期 '+t.overdue:''}</span></div>`).join('') || '<p class="hint">暂无</p>'}</div>
+    </div>
+    ${(stats.byHelper||[]).length?`<div class="card" style="margin-top:12px"><h3>按协同（后端/深化/方案） <span class="hint" style="font-weight:400">协同数量 / 未关闭 / 逾期</span></h3>
+      ${stats.byHelper.map(t => `<div class="chips" style="margin:4px 0"><span class="chip">${esc(t.name)} <b>${t.n}</b> · 未关 <b style="color:${t.open?'#dc3227':'#0c9d3f'}">${t.open}</b>${t.overdue?' · 逾期 '+t.overdue:''}</span></div>`).join('')}</div>`:''}
+  ` : '';
+  const rowsHtml = rows.length ? `<div class="logwrap"><table class="mob"><thead><tr><th>客户 / 订单</th><th>问题</th><th>类型</th><th>状态</th><th>主责</th><th>协同</th><th>截止</th><th>提报</th><th>操作</th></tr></thead><tbody>
+    ${rows.map(r => {
+      const late = r.status !== 'closed' && r.due_at && dt(r.due_at) < today;
+      return `<tr style="--sc:${r.status==='closed'?'#c9cdd4':(late?'#dc3227':'#2f6bff')}">
+        <td class="t" data-l="客户/订单"><b>${esc(r.cname||'')} · ${esc(r.project_name||'')}</b></td>
+        <td data-l="问题">${esc(r.descr||'')}</td>
+        <td data-l="类型"><span class="tag acc">${esc(r.type)}</span></td>
+        <td data-l="状态"><span class="tag ${isStCls(r.status)}">${IS_STATUS[r.status]||esc(r.status)}</span></td>
+        <td data-l="主责">${esc(r.assignee_name||'未派单')}</td>
+        <td data-l="协同">${esc(r.helper_name||'—')}</td>
+        <td data-l="截止">${r.due_at?`<span class="tag ${late?'risk':''}">${esc(dt(r.due_at))}${late?' 逾期':''}</span>`:'—'}</td>
+        <td data-l="提报">${esc(r.created_name||'')}</td>
+        <td data-l="操作"><button class="sm pri" onclick="isOpen(${r.id})">处理</button></td></tr>`;
+    }).join('')}
+  </tbody></table></div>` : emptyBox(f.q||f.type||f.assignee||f.overdue||f.from||f.to ? '当前筛选下没有售后记录，试试清除筛选' : '没有售后记录');
+  const pages = Math.max(1, Math.ceil(total / (list.limit || 50)));
+  v.innerHTML = phead('售后', `${total} 条${canAll ? ' · 全店' : ' · 我的相关'}`, '')
+    + (canAll ? `<div class="seg" style="margin:0 0 10px"><button class="${f.scope==='all'?'pri':''}" onclick="S.cache.issF.scope='all';S.cache.issF.page=0;viewIssues($('#view'))">全部售后</button><button class="${f.scope==='mine'?'pri':''}" onclick="S.cache.issF.scope='mine';S.cache.issF.page=0;viewIssues($('#view'))">只看我的</button></div>` : '')
+    + statsHtml
+    + `<div class="card" style="margin-top:12px"><div class="row">
+        <div><label>搜索客户 / 订单 / 问题</label><input id="issQ" value="${esc(f.q)}" placeholder="回车搜索" onkeydown="if(event.key==='Enter'){S.cache.issF.q=this.value.trim();S.cache.issF.page=0;viewIssues($('#view'))}"></div>
+        <div><label>状态</label><select onchange="S.cache.issF.status=this.value;S.cache.issF.page=0;viewIssues($('#view'))">${opt(statusOpts, f.status)}</select></div>
+        <div><label>类型</label><select onchange="S.cache.issF.type=this.value;S.cache.issF.page=0;viewIssues($('#view'))">${opt([['','全部']].concat(typeSet.map(t=>[t,t])), f.type)}</select></div>
+        <div><label>主责人</label><select onchange="S.cache.issF.assignee=this.value;S.cache.issF.page=0;viewIssues($('#view'))">${opt([['','全部']].concat(userOpts([])), f.assignee)}</select></div>
+        <div><label>协同人</label><select onchange="S.cache.issF.helper=this.value;S.cache.issF.page=0;viewIssues($('#view'))">${opt([['','全部']].concat(assignees.map(u=>[u.id,u.name])), f.helper)}</select></div>
+        <div><label>时间从</label><input type="date" value="${esc(f.from)}" onchange="S.cache.issF.from=this.value;S.cache.issF.page=0;viewIssues($('#view'))"></div>
+        <div><label>到</label><input type="date" value="${esc(f.to)}" onchange="S.cache.issF.to=this.value;S.cache.issF.page=0;viewIssues($('#view'))"></div>
+        <div><label>&nbsp;</label><label class="tag" style="cursor:pointer"><input type="checkbox" ${f.overdue==='1'?'checked':''} onchange="S.cache.issF.overdue=this.checked?'1':'';S.cache.issF.page=0;viewIssues($('#view'))" style="width:auto;margin-right:4px">仅看逾期</label></div>
+        <div><button class="sm ghost" onclick="S.cache.issF={status:'open',type:'',assignee:'',helper:'',overdue:'',q:'',from:'',to:'',page:0,scope:S.cache.issF.scope};viewIssues($('#view'))">清除筛选</button></div>
+      </div></div>
+      <div class="card">${rowsHtml}
+        ${pages > 1 ? `<div style="display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-top:10px"><button class="sm" ${f.page<=0?'disabled':''} onclick="S.cache.issF.page=Math.max(0,${f.page}-1);viewIssues($('#view'))">上一页</button><span class="hint">${f.page+1} / ${pages}</span><button class="sm" ${f.page+1>=pages?'disabled':''} onclick="S.cache.issF.page=${f.page}+1;viewIssues($('#view'))">下一页</button></div>` : ''}
+      </div>`;
 }

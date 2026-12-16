@@ -61,7 +61,7 @@ export const ROLE_PRESETS = {
   scheme: { "project.advance": 1, "issue.handle": 1 },
   detail: { "project.advance": 1, "project.drawing": 1, "issue.handle": 1 },
   hw:     { "issue.handle": 1 },
-  butler: { "project.advance": 1, "project.edit": 1, "project.close": 1, "issue.assign": 1, "issue.handle": 1, "issue.review": 1, "issue.close": 1 },
+  butler: { "project.advance": 1, "project.edit": 1, "project.close": 1, "issue.assign": 1, "issue.handle": 1, "issue.review": 1, "issue.close": 1, "issue.view_all": 1 },
 };
 
 const parseWf = (s) => { try { const w = JSON.parse(s); return Array.isArray(w.stages) && w.stages.length ? w : null; } catch { return null; } };
@@ -87,7 +87,7 @@ export async function loadProject(env, me, id, can) {
     LEFT JOIN users cb ON cb.id=p.created_by
     WHERE p.id=?`).bind(id).first();
   if (!p) return null;
-  let visible = can(me, "project.view_all") || p.owner_id === me.id || p.assignee_id === me.id || p.cowner === me.id || p.created_by === me.id;
+  let visible = can(me, "project.view_all") || can(me, "issue.view_all") || p.owner_id === me.id || p.assignee_id === me.id || p.cowner === me.id || p.created_by === me.id;
   if (!visible) {
     // 问题单的参与人（责任人 / 提报人）也能看所属项目（如后端处理到货/补件工单）
     const part = await env.DB.prepare("SELECT 1 FROM issues WHERE project_id=? AND (assignee_id=? OR created_by=?) LIMIT 1").bind(id, me.id, me.id).first();
@@ -204,7 +204,7 @@ export async function projectRoutes(ctx) {
     const [nodes, atts, issues, accepts, handovers] = await Promise.all([
       q("SELECT * FROM project_nodes WHERE project_id=? ORDER BY id DESC", pr.id).all(),
       q("SELECT id,kind,version,key,mime,size,note,uploaded_name,created_at FROM attachments WHERE entity='project' AND entity_id=? ORDER BY id DESC", pr.id).all(),
-      q("SELECT i.id,i.type,i.descr,i.status,i.assignee_id,i.due_at,i.part,i.qty,i.follow_owner_id,i.follow_due_at,i.follow_note,u.name assignee_name FROM issues i LEFT JOIN users u ON u.id=i.assignee_id WHERE i.project_id=? ORDER BY i.id DESC", pr.id).all(),
+      q("SELECT i.id,i.type,i.descr,i.status,i.assignee_id,i.helper_id,i.due_at,i.part,i.qty,i.follow_owner_id,i.follow_due_at,i.follow_note,u.name assignee_name,uh.name helper_name FROM issues i LEFT JOIN users u ON u.id=i.assignee_id LEFT JOIN users uh ON uh.id=i.helper_id WHERE i.project_id=? ORDER BY i.id DESC", pr.id).all(),
       q("SELECT * FROM acceptances WHERE project_id=? ORDER BY id DESC", pr.id).all(),
       q("SELECT * FROM project_handovers WHERE project_id=? ORDER BY id DESC", pr.id).all(),
     ]);

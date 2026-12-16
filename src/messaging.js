@@ -71,7 +71,7 @@ export async function scanOverdue(env) {
   let nIssue = 0, nStage = 0;
   try {
     // 逾期工单：有截止日、未关闭、截止日 < 今天
-    const due = (await q(env.DB, `SELECT i.id,i.project_id,i.type,i.assignee_id,i.due_at,p.name project_name,c.name cname
+    const due = (await q(env.DB, `SELECT i.id,i.project_id,i.type,i.assignee_id,i.helper_id,i.due_at,p.name project_name,c.name cname
       FROM issues i JOIN projects p ON p.id=i.project_id JOIN customers c ON c.id=p.customer_id
       WHERE i.status<>'closed' AND i.due_at IS NOT NULL AND substr(i.due_at,1,10) < ?`, today).all()).results || [];
     for (const it of due) {
@@ -81,6 +81,9 @@ export async function scanOverdue(env) {
         body: `「${it.type}」已过处理期限（${String(it.due_at).slice(0, 10)}），请尽快处理或转派`,
         next_step: "处理或转派", event_key: `issue_overdue:${it.id}:${it.assignee_id}:${today}` });
       if (ok) nIssue++;
+      if (it.helper_id) await notify(env, { to_id: it.helper_id, kind: "issue_overdue", project_id: it.project_id, issue_id: it.id,
+        title: `协同逾期：${it.cname || ""} · ${it.project_name || ""}`, body: `「${it.type}」已过处理期限（${String(it.due_at).slice(0, 10)}），请配合主责处理`,
+        next_step: "协同处理", event_key: `issue_overdue_helper:${it.id}:${it.helper_id}:${today}` });
     }
     // 逾期项目节点：计划日已过、未完成
     const nodes = (await q(env.DB, `SELECT n.project_id, MIN(substr(n.planned_at,1,10)) plan_at, p.name project_name, p.assignee_id, c.name cname
@@ -236,6 +239,10 @@ export async function messageRoutes(ctx) {
         FROM issues i JOIN projects p ON p.id=i.project_id JOIN customers c ON c.id=p.customer_id
         WHERE i.status='pending' ORDER BY i.id DESC LIMIT 50`).all()).results || [];
     }
+    // 我协同的售后（helper_id=me 且未关闭）
+    const helperIssues = (await q(env.DB, `SELECT i.id,i.project_id,i.type,i.descr,i.status,i.due_at,i.assignee_id,p.name project_name,c.name cname,ua.name assignee_name
+      FROM issues i JOIN projects p ON p.id=i.project_id JOIN customers c ON c.id=p.customer_id LEFT JOIN users ua ON ua.id=i.assignee_id
+      WHERE i.helper_id=? AND i.status<>'closed' ORDER BY i.due_at IS NULL, i.due_at, i.id DESC LIMIT 50`, me.id).all()).results || [];
     // 待我确认的交接
     const handoversPending = (await q(env.DB, `SELECT h.id,h.project_id,h.from_name,h.from_stage,h.to_stage,h.created_at,p.name project_name,c.name cname
       FROM project_handovers h JOIN projects p ON p.id=h.project_id JOIN customers c ON c.id=p.customer_id
@@ -258,7 +265,7 @@ export async function messageRoutes(ctx) {
         FROM refund_requests r LEFT JOIN customers c ON c.id=r.customer_id LEFT JOIN projects p ON p.id=r.project_id
         WHERE r.status='pending' ORDER BY r.id DESC LIMIT 50`).all()).results || [];
     }
-    return json({ projects, issues: issuesMine, review, pending, overdue, overdueProjects, submitted, transfers, handoversPending, finance, refundsPending,
+    return json({ projects, issues: issuesMine, helperIssues, review, pending, overdue, overdueProjects, submitted, transfers, handoversPending, finance, refundsPending,
       can: { review: can(me, "issue.review"), assign: can(me, "issue.assign") } });
   }
 

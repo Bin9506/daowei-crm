@@ -20,6 +20,13 @@ const isUserSel = (sel, roles) => {
   const selId = sel || (fit[0] && fit[0].id) || '';
   return '<select id="isAssignee"><option value=""> 暂不派单</option>' + us.map(u => `<option value="${u.id}" ${u.id === selId ? 'selected' : ''}>${esc(u.name)}（${esc(u.position || '')}）</option>`).join('') + '</select>';
 };
+const isHelperRole = r => (r && !['butler','manager','owner','admin'].includes(r)) ? [r] : null;
+const isHelperSel = (sel, roles) => {
+  const us = S.cache.projUsers || [];
+  const fit = roles ? us.filter(u => (u.roles || []).some(r => roles.includes(r))) : [];
+  const selId = sel || (fit[0] && fit[0].id) || '';
+  return '<select id="isHelper"><option value=""> 无协同</option>' + us.map(u => `<option value="${u.id}" ${u.id === selId ? 'selected' : ''}>${esc(u.name)}（${esc(u.position || '')}）</option>`).join('') + '</select>';
+};
 const isNeed = (sel, msg) => { const v = $(sel).value.trim(); if(!v){ toast(msg,'bad'); return null; } return v; };
 
 /* ---------- 列表 ---------- */
@@ -30,7 +37,7 @@ function issueListHtml(d){
     ${list.map(i => { const btns = isActions(i); return `<div class="tl-item" style="cursor:pointer" onclick="isOpen(${i.id})">
       <div class="th"><span class="tag acc">${esc(i.type)}</span><span class="tag ${isStCls(i.status)}">${IS_STATUS[i.status]||esc(i.status)}</span>${isDueTag(i)}</div>
       <p class="tc">${esc(i.descr)}${(i.part||i.qty)?` <span class="hint">${esc(i.part||'')}${i.qty?' × '+esc(i.qty):''}</span>`:''}</p>
-      <div class="tn" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span>责任人 ${esc(i.assignee_name||'待派单')}</span>
+      <div class="tn" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span>责任人 ${esc(i.assignee_name||'待派单')}</span> <span>协同 ${esc(i.helper_name||"—")}</span>
         <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap" onclick="event.stopPropagation()">${btns}</span></div>
     </div>`; }).join('') || emptyBox('没有问题单，一切顺利')}
   </div>`;
@@ -67,6 +74,7 @@ async function isOpen(id){
       ${(i.part||i.qty)?`<p class="hint" style="margin:4px 0 0">部位 ${esc(i.part||'—')} · 数量 ${esc(i.qty||'—')}</p>`:''}
       <div class="kv" style="margin-top:12px">
         <div class="k"><label>责任人</label><b>${esc(i.assignee_name||'待派单')}</b></div>
+        <div class="k"><label>协同人</label><b>${esc(i.helper_name||'无')}</b></div>
         <div class="k"><label>提报人</label><b>${esc(i.created_name||'—')}</b></div>
         <div class="k"><label>提报时间</label><b>${dt(i.created_at)||'—'}</b></div>
         <div class="k"><label>截止日</label><b>${i.due_at?esc(dt(i.due_at)):'—'}</b></div>
@@ -84,47 +92,46 @@ async function isAskCreate(pid){
   await projUsers();
   const wf = S.cache.proj && S.cache.proj.workflow;
   IS_TYPES = (wf && Array.isArray(wf.issueTypes) && wf.issueTypes.length) ? wf.issueTypes : IS_TYPES_FALLBACK.map(n=>({name:n, role:''}));
-  const r0 = IS_TYPES[0].role;
+  const r0 = IS_TYPES[0] ? IS_TYPES[0].role : '';
   openModal(`<div class="mhead"><h3>提报问题</h3></div>
     <div class="row"><div style="flex:1;min-width:130px"><label>类型</label><select id="isType" onchange="isTypeChange()">${IS_TYPES.map(t=>`<option value="${esc(t.name)}">${esc(t.name)}</option>`).join('')}</select></div>
-      <div style="flex:2;min-width:160px"><label>责任人</label>${isUserSel(0, r0?[r0]:null)}</div></div>
-    <label>问题描述 *</label><textarea id="isDescr" placeholder="如：次卧缺少两个铰链，客户明天下午在家"></textarea>
-    <div class="row"><div style="flex:1;min-width:120px"><label>部位</label><input id="isPart" placeholder="如：次卧衣柜"></div><div style="width:100px"><label>数量</label><input id="isQty" placeholder="如：2 个"></div><div style="min-width:150px"><label>截止日</label><input id="isDue" type="date"></div></div>
-    <label>备注</label><input id="isNote" placeholder="可填采购要求、客户特殊说明">
+      <div style="flex:2;min-width:160px"><label>主责人（交付负责现场）</label>${isUserSel(0, ['butler'])}</div></div>
+    <div class="row"><div style="flex:2;min-width:160px"><label>协同人（可选，后端/深化/方案配合）</label>${isHelperSel(0, isHelperRole(r0))}</div></div>
+    <label>问题描述 *</label><textarea id="isDescr" placeholder="例：次卧柜缺两个铰链、客户反馈门板有色差"></textarea>
+    <div class="row"><div style="flex:1;min-width:120px"><label>部位</label><input id="isPart" placeholder="例：次卧衣柜"></div><div style="width:100px"><label>数量</label><input id="isQty" placeholder="例：2 个"></div><div style="min-width:150px"><label>截止日</label><input id="isDue" type="date"></div></div>
+    <label>备注</label><input id="isNote" placeholder="处理结果要求、客户特殊说明">
     <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="isCreateGo(${pid})">提报</button><button class="ghost" onclick="isBack(${pid})">返回</button></div>`);
 }
 function isTypeChange(){
   const t = IS_TYPES.find(x=>x.name===$('#isType').value), r = t && t.role;
-  const el = $('#isAssignee'); if(!el) return;
-  el.outerHTML = isUserSel(0, r?[r]:null);
+  const hel = $('#isHelper'); if(hel) hel.outerHTML = isHelperSel(0, isHelperRole(r));
 }
 async function isCreateGo(pid){
   const descr = isNeed('#isDescr','请填写问题描述'); if(descr===null) return;
   const q = $('#isQty').value.trim();
   try{
     await api('/projects/'+pid+'/issues', { method:'POST', body: JSON.stringify({ type: $('#isType').value, descr, part: $('#isPart').value.trim() || null, qty: q ? (isNaN(+q) ? q : +q) : null,
-      assignee_id: Number($('#isAssignee').value)||0, due_at: $('#isDue').value || null, note: $('#isNote').value.trim() || null }) });
+      assignee_id: Number($('#isAssignee').value)||0, helper_id: Number($('#isHelper') && $('#isHelper').value)||0, due_at: $('#isDue').value || null, note: $('#isNote').value.trim() || null }) });
     toast('问题单已提报','ok'); await openProj(pid); projTab('issue');
   }catch(e){ toast(e.message,'bad'); }
 }
 
-/* ---------- 派单 / 转派 ---------- */
 async function isAskAssign(id){
   await projUsers();
   const cur = (IS_CUR && IS_CUR.id===id) ? IS_CUR : isFind(id), pid = isPid();
   openModal(`<div class="mhead"><h3>${cur && cur.assignee_id ? '转派' : '派单'}</h3></div>
-    ${cur?`<p class="hint" style="margin:0 0 4px">${esc(cur.type)} · ${esc(cur.descr)}</p>`:''}
-    <label>责任人 *</label>${userSel('isAssignee', (cur && cur.assignee_id)||0)}
-    <label>备注</label><input id="isNote" placeholder="可填处理要求、期望完成时间">
-    <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="isAssignGo(${id})">确定</button><button class="ghost" onclick="isBack(${pid})">返回</button></div>`);
+    ${cur?'<p class="hint" style="margin:0 0 4px">'+esc(cur.type)+' · '+esc(cur.descr)+'</p>':''}
+    <label>主责人（交付负责现场）*</label>${isUserSel((cur && cur.assignee_id)||0, null)}
+    <label>协同人（可选）</label>${isHelperSel((cur && cur.helper_id)||0, null)}
+    <label>备注</label><input id="isNote" placeholder="请说明处理要求或转派原因">
+    <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="isAssignGo(${id})">确认</button><button class="ghost" onclick="isBack(${pid})">返回</button></div>`);
 }
 async function isAssignGo(id){
   const pid = isPid();
-  try{ await api('/issues/'+id+'/assign', { method:'POST', body: JSON.stringify({ assignee_id: Number($('#isAssignee').value), note: $('#isNote').value.trim() }) });
+  try{ await api('/issues/'+id+'/assign', { method:'POST', body: JSON.stringify({ assignee_id: Number($('#isAssignee').value), helper_id: Number($('#isHelper') && $('#isHelper').value)||0, note: $('#isNote').value.trim() }) });
     toast('已派单','ok'); await openProj(pid); projTab('issue'); }catch(e){ toast(e.message,'bad'); }
 }
 
-/* ---------- 接单 / 提交复核 ---------- */
 async function isAccept(id){
   const pid = isPid();
   try{ await api('/issues/'+id+'/accept', { method:'POST' }); toast('已接单','ok'); await openProj(pid); projTab('issue'); }catch(e){ toast(e.message,'bad'); }
