@@ -7,6 +7,15 @@ import { loadProject } from "./projects.js";
 const STATUS = { pending: "待派单", assigned: "待接单", working: "处理中", review: "待复核", closed: "已关闭" };
 const q = (DB, sql, ...a) => DB.prepare(sql).bind(...a);
 
+/** 事件 + 站内消息：业务保存成功后调用，失败不影响主流程 */
+async function fire(env, ev, msgs) {
+  try {
+    const mod = await import("./messaging.js");
+    if (ev) await mod.emitEvent(env, ev);
+    for (const msg of (msgs || [])) if (msg && msg.to_id) await mod.notify(env, msg);
+  } catch { }
+}
+
 async function loadIssue(env, me, id, can) {
   const i = await env.DB.prepare("SELECT * FROM issues WHERE id=?").bind(id).first();
   if (!i) return { miss: "问题单不存在" };
@@ -51,6 +60,26 @@ export async function issueRoutes(ctx) {
     const fresh = { id };
     await log(DB, fresh, "create", me, "", status, note, now);
     await audit(env, me, "issue", id, "create", "", STATUS[status], note);
+    // 进「待派单」要通知有派单权的主管，不能躺在无主列表；直接指派则通知责任人
+    const msgs = [];
+    const evSummary = `提报问题：${type}${descr ? " · " + descr : ""}`;
+    try {
+      const mod = await import("./messaging.js");
+      if (status === "pending") {
+        // 找有派单权的账号：owner / manager / 带 issue.assign 的自定义角色 → 简化用 owner+manager
+        const mgrs = await mod.usersByRole(env, ["owner", "manager"]);
+        for (const u of mgrs) msgs.push({ to_id: u.id, kind: "issue_pending", project_id: pr.id, issue_id: id,
+          title: `待派单：${pr.name} · ${type}`, body: `${me.name} 提报：${descr}`, next_step: "派单",
+          event_key: `issue_pending:${id}:${u.id}` });
+      } else {
+        msgs.push({ to_id: assignee, kind: "issue_assign", project_id: pr.id, issue_id: id,
+          title: `${pr.name} · ${type}`, body: `${me.name} 把问题派给你：${descr}`, next_step: "接单",
+          event_key: `issue_create_assign:${id}:${assignee}` });
+      }
+    } catch { }
+    await fire(env, { entity: "issue", entity_id: id, project_id: pr.id, customer_id: pr.customer_id,
+      actor_id: me.id, actor_name: me.name, actor_role: me.role, action: "issue_create",
+      summary: evSummary, to_val: STATUS[status], next_step: status === "pending" ? "派单" : "接单", assignee_id: assignee || null, created_at: now }, msgs);
     return json({ ok: true, id, status });
   }
 
@@ -106,6 +135,14 @@ export async function issueRoutes(ctx) {
     await q(DB, "UPDATE issues SET assignee_id=?, status='assigned', updated_at=? WHERE id=?", aid, now, id).run();
     await log(DB, i, "assign", me, i.status, "assigned", text, now);
     await audit(env, me, "issue", id, "assign", STATUS[i.status], STATUS.assigned, text);
+    const msgs = [{ to_id: aid, kind: "issue_assign", project_id: pr.id, issue_id: id,
+      title: `${pr.name} · ${i.type}`, body: `${me.name} 把问题派给你：${i.descr}`, next_step: "接单",
+      event_key: `issue_assign:${id}:${aid}:${now}` }];
+    if (i.assignee_id && i.assignee_id !== aid) msgs.push({ to_id: i.assignee_id, kind: "issue_transfer_out", project_id: pr.id, issue_id: id,
+      title: `${pr.name} · ${i.type} 已转派`, body: `问题已转派给 ${u.name}，你不再负责`, next_step: "知悉", event_key: `issue_transfer_out:${id}:${aid}:${now}` });
+    await fire(env, { entity: "issue", entity_id: id, project_id: pr.id, customer_id: pr.customer_id,
+      actor_id: me.id, actor_name: me.name, actor_role: me.role, action: i.assignee_id && i.assignee_id !== aid ? "issue_transfer" : "issue_assign",
+      summary: `派单：${i.type}` + (text ? "（" + text + "）" : ""), to_val: u.name, next_step: "接单", assignee_id: aid, created_at: now }, msgs);
     return json({ ok: true, status: "assigned", assignee_id: aid });
   }
 
@@ -116,6 +153,9 @@ export async function issueRoutes(ctx) {
     await q(DB, "UPDATE issues SET status='working', updated_at=? WHERE id=?", now, id).run();
     await log(DB, i, "accept", me, "assigned", "working", null, now);
     await audit(env, me, "issue", id, "accept", STATUS.assigned, STATUS.working, "");
+    await fire(env, { entity: "issue", entity_id: id, project_id: pr.id, customer_id: pr.customer_id,
+      actor_id: me.id, actor_name: me.name, actor_role: me.role, action: "issue_accept",
+      summary: `接单处理：${i.type}`, from_val: STATUS.assigned, to_val: STATUS.working, created_at: now }, []);
     return json({ ok: true, status: "working" });
   }
 
@@ -140,12 +180,24 @@ export async function issueRoutes(ctx) {
       await q(DB, "UPDATE issues SET status='closed', result=?, closed_by=?, closed_at=?, updated_at=? WHERE id=?", i.result || n, me.id, now, now, id).run();
       await log(DB, i, "review_pass", me, "review", "closed", n, now);
       await audit(env, me, "issue", id, "review_pass", STATUS.review, STATUS.closed, n);
+      const msgs = [];
+      if (i.created_by) msgs.push({ to_id: i.created_by, kind: "issue_close", project_id: pr.id, issue_id: id,
+        title: `${pr.name} · ${i.type} 已关闭`, body: `复核通过，问题已关闭`, next_step: "知悉", event_key: `issue_close:${id}:${now}` });
+      await fire(env, { entity: "issue", entity_id: id, project_id: pr.id, customer_id: pr.customer_id,
+        actor_id: me.id, actor_name: me.name, actor_role: me.role, action: "issue_close",
+        summary: `复核通过并关闭：${i.type}`, from_val: STATUS.review, to_val: STATUS.closed, created_at: now }, msgs);
       return json({ ok: true, status: "closed" });
     }
     if (!n) return bad("退回请写明原因");
     await q(DB, "UPDATE issues SET status='working', updated_at=? WHERE id=?", now, id).run();
     await log(DB, i, "review_return", me, "review", "working", n, now);
     await audit(env, me, "issue", id, "review_return", STATUS.review, STATUS.working, n);
+    const rmsgs = [];
+    if (i.assignee_id) rmsgs.push({ to_id: i.assignee_id, kind: "issue_return", project_id: pr.id, issue_id: id,
+      title: `${pr.name} · ${i.type} 复核退回`, body: `退回原因：${n}`, next_step: "处理", event_key: `issue_return:${id}:${now}` });
+    await fire(env, { entity: "issue", entity_id: id, project_id: pr.id, customer_id: pr.customer_id,
+      actor_id: me.id, actor_name: me.name, actor_role: me.role, action: "issue_return", risk: 1,
+      summary: `复核退回：${i.type}（${n}）`, from_val: STATUS.review, to_val: STATUS.working, created_at: now }, rmsgs);
     return json({ ok: true, status: "working" });
   }
 
@@ -158,6 +210,12 @@ export async function issueRoutes(ctx) {
     await q(DB, "UPDATE issues SET status='closed', result=?, closed_by=?, closed_at=?, updated_at=? WHERE id=?", result, me.id, now, now, id).run();
     await log(DB, i, "close", me, i.status, "closed", result, now);
     await audit(env, me, "issue", id, "close", STATUS[i.status], STATUS.closed, result);
+    const msgs = [];
+    if (i.created_by) msgs.push({ to_id: i.created_by, kind: "issue_close", project_id: pr.id, issue_id: id,
+      title: `${pr.name} · ${i.type} 已关闭`, body: `处理结果：${result}`, next_step: "知悉", event_key: `issue_close:${id}:${now}` });
+    await fire(env, { entity: "issue", entity_id: id, project_id: pr.id, customer_id: pr.customer_id,
+      actor_id: me.id, actor_name: me.name, actor_role: me.role, action: "issue_close",
+      summary: `关闭问题：${i.type}（${result}）`, from_val: STATUS[i.status], to_val: STATUS.closed, created_at: now }, msgs);
     return json({ ok: true, status: "closed" });
   }
 
@@ -170,6 +228,12 @@ export async function issueRoutes(ctx) {
     await q(DB, "UPDATE issues SET status='working', closed_by=NULL, closed_at=NULL, updated_at=? WHERE id=?", now, id).run();
     await log(DB, i, "reopen", me, "closed", "working", reason, now);
     await audit(env, me, "issue", id, "reopen", STATUS.closed, STATUS.working, reason);
+    const msgs = [];
+    if (i.assignee_id) msgs.push({ to_id: i.assignee_id, kind: "issue_reopen", project_id: pr.id, issue_id: id,
+      title: `${pr.name} · ${i.type} 已重开`, body: `重开原因：${reason}`, next_step: "处理", event_key: `issue_reopen:${id}:${now}` });
+    await fire(env, { entity: "issue", entity_id: id, project_id: pr.id, customer_id: pr.customer_id,
+      actor_id: me.id, actor_name: me.name, actor_role: me.role, action: "issue_reopen", risk: 1,
+      summary: `重开问题：${i.type}（${reason}）`, from_val: STATUS.closed, to_val: STATUS.working, created_at: now }, msgs);
     return json({ ok: true, status: "working" });
   }
 

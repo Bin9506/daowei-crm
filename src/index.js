@@ -43,6 +43,7 @@ function yoyRange(from, to) {
 
 import { projectRoutes } from "./projects.js";
 import { issueRoutes } from "./issues.js";
+import { messageRoutes } from "./messaging.js";
 const nowCN = () => new Date(Date.now() + 8 * 3600e3).toISOString().replace("Z", "+08:00").slice(0, 19) + "+08:00";
 const dayCN = (d = 0) => new Date(Date.now() + 8 * 3600e3 - d * 86400e3).toISOString().slice(0, 10);
 const json = (o, status = 200, headers = {}) => {
@@ -401,6 +402,8 @@ async function api(req, env, url) {
   if (prj) return prj;
   const isr = await issueRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN });
   if (isr) return isr;
+  const msg = await messageRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, loadRoles });
+  if (msg) return msg;
 
   if (p === "/logout" && m === "POST") {
     await run(env, "DELETE FROM sessions WHERE token=?", cookie(req, "sid"));

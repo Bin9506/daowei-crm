@@ -204,6 +204,14 @@ async function viewHome(v){
   </div>
 
   <div class="card" style="margin-top:12px"><h3>业绩排行 <span class="hint" style="font-weight:400">按成交额</span></h3>${rankHtml}</div>`;
+  // 老板首页：订单实时动态（有本店视图权限者可见），12 秒轮询增量
+  if(isBoss){
+    const feedWrap=document.createElement('div'); feedWrap.innerHTML=renderFeedCard();
+    const kp=v.querySelector('.kpis'); if(kp&&kp.nextSibling) v.insertBefore(feedWrap,kp.nextSibling); else v.appendChild(feedWrap);
+    FEED_SINCE=0; startFeed();
+  } else stopFeed();
+  // 我的待办（异步补充，所有角色可见）
+  renderWorkbench().then(html=>{ if(html && S.tab==='home'){ const wrap=document.createElement('div'); wrap.innerHTML=html; const kp=v.querySelector('.kpis'); if(kp&&kp.nextSibling) v.insertBefore(wrap,kp.nextSibling); else v.appendChild(wrap); } }).catch(()=>{});
 }
 
 async function viewBoard(v){
@@ -1640,3 +1648,77 @@ function askNode(kind){ const N={shipping:['送货','计划送货日期'],instal
 async function nodeGo(kind){ const p=S.cache.proj.project; try{ await api('/projects/'+p.id+'/nodes',{method:'POST',body:JSON.stringify({kind,planned_at:$('#ndPlan')?.value,done_at:$('#ndDone')?.value,note:$('#ndNote').value})}); toast('已登记','ok'); await openProj(p.id); projTab('log'); }catch(e){ toast(e.message,'bad'); } }
 async function uploadDrawing(){ const p=S.cache.proj.project; const f=$('#dwFile').files[0]; if(!f){ toast('请选择图纸图片','bad'); return; }
   try{ toast('上传中…'); const key=await upPhoto(f,p.customer_id); await api('/projects/'+p.id+'/drawings',{method:'POST',body:JSON.stringify({key,note:$('#dwNote').value})}); toast('图纸已发布','ok'); await openProj(p.id); projTab('draw'); }catch(e){ toast(e.message,'bad'); } }
+
+/* ================= 站内消息中心 ================= */
+async function paintMsgBell(){
+  const el=document.getElementById('msgBellN'); if(!el) return;
+  try{ const r=await api('/messages/unread'); const n=r.unread||0; el.textContent=n>99?'99+':n; el.classList.toggle('zero',!n); }catch(e){}
+}
+async function openMsgCenter(){
+  let d; try{ d=await api('/messages'); }catch(e){ toast(e.message,'bad'); return; }
+  const rows=d.rows||[];
+  const row=m=>`<button class="blt" onclick="msgOpen(${m.id},${m.project_id||0},${!!m.read_at})">
+    <b>${esc(m.title)}${m.read_at?'':' <i style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--bad);vertical-align:middle"></i>'}</b>
+    <span>${esc(m.cname?m.cname+' · ':'')}${esc(m.project_name||'')}${m.next_step?' · 下一步：'+esc(m.next_step):''} · ${esc((m.created_at||'').slice(5,16).replace('T',' '))}</span></button>`;
+  openModal(`<div class="mhead"><h3>消息 <span class="hint" style="font-weight:400">${rows.filter(m=>!m.read_at).length} 条未读</span></h3>
+    <button class="ghost" style="flex:0 0 auto;width:36px;height:36px;padding:0;border-radius:9px;color:var(--mut);font-size:16px;line-height:1" onclick="closeModal()">✕</button></div>
+    ${rows.length?rows.map(row).join(''):'<p class="hint" style="padding:14px 0 6px">没有新消息。轮到你的活会出现在这里。</p>'}
+    ${rows.length?'<div style="margin-top:16px"><button class="sm" onclick="msgReadAll()">全部标为已读</button></div>':''}`);
+}
+async function msgOpen(id,pid,read){
+  try{ if(!read) await api('/messages/read',{method:'POST',body:JSON.stringify({id})}); }catch(e){}
+  paintMsgBell();
+  if(pid){ closeModal(); openProj(pid); } else { openMsgCenter(); }
+}
+async function msgReadAll(){ try{ await api('/messages/read',{method:'POST',body:JSON.stringify({all:true})}); toast('已全部标为已读','ok'); paintMsgBell(); openMsgCenter(); }catch(e){ toast(e.message,'bad'); } }
+
+/* ================= 老板首页：订单实时动态 ================= */
+const EVT_ICON={create:'＋',stage:'→',correct:'⇄',drawing:'图',node_shipping:'车',node_install:'装',node_note:'注',issue_create:'!',issue_assign:'派',issue_transfer:'派',issue_accept:'接',issue_submit:'核',issue_review:'核',issue_return:'↩',issue_close:'✓',issue_reopen:'↻',issue_pending:'!'};
+function evtLine(e){
+  const risk=e.risk?' style="border-left-color:var(--bad)"':'';
+  const who=e.actor_name?(e.actor_name+(e.actor_role?' · '+esc(e.actor_role):'')):'';
+  const proj=e.project_name?(esc(e.cname||'')+' · '+esc(e.project_name)):(e.cname||'');
+  const next=e.next_step?`<span class="nx">下一步：${esc(e.next_step)}${e.assignee_name?' · '+esc(e.assignee_name):''}</span>`:'';
+  const pid=e.project_id?` onclick="openProj(${e.project_id})"`:'';
+  return `<div class="evt${e.risk?' risk':''}"${risk}${pid}>
+    <span class="ei">${EVT_ICON[e.action]||'·'}</span>
+    <div style="flex:1;min-width:0"><div class="et"><b>${esc(proj)}</b><span>${esc((e.created_at||'').slice(11,16))}</span></div>
+    <div class="ed">${esc(e.summary||e.action)}${who?' — '+esc(who):''}</div>${next}</div></div>`;
+}
+function renderFeedCard(){
+  return `<div class="card" id="feedCard"><h3><span>订单实时动态</span><span class="hint" id="feedSync" style="font-weight:400">同步中…</span></h3>
+    <div class="feed" id="feed"><p class="hint">加载中…</p></div></div>`;
+}
+let FEED_TIMER=null, FEED_SINCE=0;
+async function feedPoll(){
+  try{
+    const r=await api('/events?since='+FEED_SINCE);
+    const feed=document.getElementById('feed'); if(!feed){ stopFeed(); return; }
+    if(r.rows&&r.rows.length){
+      FEED_SINCE=r.since||FEED_SINCE;
+      const html=r.rows.map(evtLine).join('');
+      // 首次有数据直接铺；后续追加到顶部不打断（记录滚动位置）
+      if(feed.dataset.init!=='1'){ feed.innerHTML=html; feed.dataset.init='1'; }
+      else { feed.querySelector('.feed-empty')?.remove(); feed.insertAdjacentHTML('afterbegin',html); }
+    } else if(feed.dataset.init!=='1'){ feed.innerHTML='<p class="hint feed-empty" style="padding:8px 2px">暂无动态。员工正常开展业务，这里会自动出现。</p>'; feed.dataset.init='1'; }
+    const s=document.getElementById('feedSync'); if(s) s.textContent='最近同步 '+new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  }catch(e){ const s=document.getElementById('feedSync'); if(s) s.textContent='同步失败，稍后重试'; }
+}
+function startFeed(){ stopFeed(); feedPoll(); FEED_TIMER=setInterval(feedPoll,12000); }
+function stopFeed(){ if(FEED_TIMER){ clearInterval(FEED_TIMER); FEED_TIMER=null; } }
+
+/* ================= 我的待办（交付项目 + 问题单，按职责推导） ================= */
+async function renderWorkbench(){
+  let w; try{ w=await api('/workbench'); }catch(e){ return ''; }
+  const sec=(title,color,rows,fn,emptyTxt)=> rows&&rows.length
+    ? `<div class="todo"><h4><i style="background:${color}"></i>${title}<b>${rows.length}</b></h4>${rows.slice(0,6).map(fn).join('')}</div>` : '';
+  const projFn=p=>`<div class="ti" onclick="openProj(${p.id})"><b>${esc(p.cname||'')} · ${esc(p.name)}</b><span>${esc(p.stage)}${p.next_step?' · '+esc(p.next_step):''}${p.due_date?' · 约定 '+esc(p.due_date):''}</span></div>`;
+  const issueFn=i=>`<div class="ti" onclick="openProj(${i.project_id})"><b>${esc(i.cname||'')} · ${esc(i.project_name||'')}</b><span>${esc(i.type)}：${esc(i.descr||'')}${i.due_at?' · 期限 '+esc(i.due_at):''}</span></div>`;
+  const blocks=[
+    sec('待我推进的交付', '#2f6bff', w.projects, projFn),
+    sec('待我处理的工单', '#d97706', w.issues, issueFn),
+    sec('待我复核', '#7a2fd6', w.review, issueFn),
+    sec('待派单', '#dc3227', w.pending, issueFn),
+  ].filter(Boolean).join('');
+  return blocks ? `<div class="card" style="margin-top:12px"><h3>我的待办 <span class="hint" style="font-weight:400">轮到你的活，办完自动消失</span></h3><div class="todo-grid">${blocks}</div></div>` : '';
+}

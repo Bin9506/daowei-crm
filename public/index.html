@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
 <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png?v=3">
 <link rel="manifest" href="/manifest.json?v=3">
-<link rel="prefetch" href="/app.js?v=7" as="script" fetchpriority="low">
+<link rel="prefetch" href="/app.js?v=8" as="script" fetchpriority="low">
 <style>
 :root{
   --bg:#f6f7f9; --surface:#ffffff; --line:#e6e8ed; --line2:#f0f1f4;
@@ -142,6 +142,20 @@ label{display:block;margin:12px 0 5px;font-size:12px;font-weight:500;color:var(-
 .bell .nbd{position:absolute;top:2px;right:2px;min-width:16px;height:16px;padding:0 4px;border-radius:9px;background:var(--bad);
   color:#fff;font-size:10.5px;font-weight:700;line-height:16px;text-align:center;box-shadow:0 0 0 2px #fff}
 .bell .nbd.zero{display:none}
+/* 订单实时动态滚动区 */
+.feed{max-height:340px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:2px 0}
+.feed .evt{display:flex;gap:10px;align-items:flex-start;padding:9px 10px;border:1px solid var(--line);border-left:3px solid var(--acc);
+  border-radius:9px;cursor:pointer;transition:background .15s}
+.feed .evt:hover{background:#f7f9fc}
+.feed .evt.risk{border-left-color:var(--bad)}
+.feed .evt .ei{flex:0 0 auto;width:22px;height:22px;border-radius:7px;background:var(--acc-soft);color:var(--acc);
+  display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700}
+.feed .evt.risk .ei{background:#ffeceb;color:var(--bad)}
+.feed .evt .et{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.feed .evt .et b{font-size:13px}
+.feed .evt .et span{font-size:11.5px;color:var(--mut)}
+.feed .evt .ed{font-size:12.5px;color:var(--fg2);line-height:1.5;margin-top:1px}
+.feed .evt .nx{font-size:11.5px;color:var(--acc);margin-top:2px}
 .bsec{margin-top:14px}
 .bsec h4{display:flex;align-items:center;gap:7px;font-size:13px;margin:0 0 7px;color:var(--fg2);font-weight:600}
 .bsec h4 i{width:8px;height:8px;border-radius:50%;display:inline-block;flex:0 0 auto}
@@ -746,6 +760,9 @@ td{font-variant-numeric:tabular-nums}
       <button class="bell" id="bell" onclick="openBell()" aria-label="提醒" title="提醒">
         <svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/></svg>
         <span id="bellN" class="nbd zero">0</span></button>
+      <button class="bell" id="msgBell" onclick="openMsgCenter()" aria-label="消息" title="消息">
+        <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
+        <span id="msgBellN" class="nbd zero">0</span></button>
       <button class="sm pri" id="btnNew" onclick="openNew()">＋ 新客户</button>
     </header>
     <main id="view"></main>
@@ -851,13 +868,14 @@ document.addEventListener('keydown', e=>{ if(e.key==='Escape' && $('#mask').clas
 function render(){
   const v = $('#view');
   if(S.tab==='home') viewHome(v);
-  else if(S.tab==='board') viewBoard(v);
+  else { if(typeof stopFeed==='function') stopFeed(); if(S.tab==='board') viewBoard(v);
   else if(S.tab==='proj') viewProj(v);
   else if(S.tab==='list') viewList(v);
   else if(S.tab==='stats') viewStats(v);
-  else if(S.tab==='admin') viewAdmin(v);
+  else if(S.tab==='admin') viewAdmin(v); }
   const w = $('#who'); if(w) w.textContent = (S.me.name||'') + (S.roles[S.me.role] && S.roles[S.me.role]!==S.me.name ? ' · '+S.roles[S.me.role] : '');
   if(typeof paintBell==='function') paintBell();
+  if(typeof paintMsgBell==='function') paintMsgBell();
 }
 
 async function boot(){
@@ -874,6 +892,9 @@ async function boot(){
     await ensureApp();
     $('#login').classList.add('hide'); $('#app').classList.remove('hide');
     buildNav(); render();
+    if(typeof paintMsgBell==='function') paintMsgBell();
+    if(window.__msgTimer) clearInterval(window.__msgTimer);
+    window.__msgTimer=setInterval(()=>{ if(typeof paintMsgBell==='function') paintMsgBell(); },30000);
   }catch(e){ showLogin(); }
 }
 function showLogin(){ $('#login').classList.remove('hide'); $('#app').classList.add('hide'); loadPublicBrand(); }
@@ -911,7 +932,7 @@ function ensureApp(){
   if(_appP) return _appP;
   _appP = new Promise((res, rej)=>{
     const sc = document.createElement('script');
-    sc.src = '/app.js?v=7';
+    sc.src = '/app.js?v=8';
 
 sc.onload = ()=>{ res(); const aw = document.createElement('script'); aw.src = '/admin_workflow.js'; document.head.appendChild(aw); const iss = document.createElement('script'); iss.src = '/issues.js'; document.head.appendChild(iss); };
     sc.onerror = ()=>{ _appP = null; rej(new Error('应用脚本加载失败，请刷新重试')); };

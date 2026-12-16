@@ -136,6 +136,12 @@ export async function projectRoutes(ctx) {
     }
     await q("INSERT INTO project_nodes(project_id,kind,note,actor_id,actor_name,created_at) VALUES(?,?,?,?,?,?)", id, "create", "创建交付项目" + (b.handover_note ? "：" + String(b.handover_note).slice(0, 200) : ""), me.id, me.name, now).run();
     await audit(env, me, "project", id, "create", c.name, name, "");
+    try {
+      const { emitEvent } = await import("./messaging.js");
+      await emitEvent(env, { entity: "project", entity_id: id, project_id: id, customer_id: cid,
+        actor_id: me.id, actor_name: me.name, actor_role: me.role, action: "create",
+        summary: `创建交付项目：${name}`, to_val: wf.stages[0].name, next_step: wf.stages[0].name, created_at: now });
+    } catch { }
     return json({ ok: true, id });
   }
 
@@ -209,6 +215,20 @@ export async function projectRoutes(ctx) {
     await q("INSERT INTO project_nodes(project_id,kind,note,from_stage,to_stage,reason,actor_id,actor_name,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
       pr.id, forward ? "stage" : "correct", note || null, pr.stage, to, reason || null, me.id, me.name, now).run();
     await audit(env, me, "project", pr.id, forward ? "stage" : "correct", stageName(wf, pr.stage), stageName(wf, to), reason || note);
+    // 事件 + 通知下一个岗位的人
+    try {
+      const { emitEvent, notify } = await import("./messaging.js");
+      await emitEvent(env, { entity: "project", entity_id: pr.id, project_id: pr.id, customer_id: pr.customer_id,
+        actor_id: me.id, actor_name: me.name, actor_role: me.role, action: forward ? "stage" : "correct",
+        summary: (forward ? "推进：" : "更正：") + stageName(wf, pr.stage) + " → " + stageName(wf, to) + (note ? "（" + note + "）" : ""),
+        from_val: stageName(wf, pr.stage), to_val: stageName(wf, to),
+        next_step: last ? null : nextStep, assignee_id: last ? null : assignee, risk: !forward && reason ? 1 : 0, created_at: now });
+      if (!last && assignee) {
+        await notify(env, { to_id: assignee, kind: "project_advance", project_id: pr.id,
+          title: `${pr.name} → ${stageName(wf, to)}`, body: `${me.name} 把「${pr.name}」推进到「${stageName(wf, to)}」，下一步：${nextStep}`,
+          next_step: "推进 / 处理", event_key: `project_advance:${pr.id}:${to}:${assignee}:${now}` });
+      }
+    } catch { /* 事件/通知失败不影响主流程 */ }
     return json({ ok: true, stage: to });
   }
 
@@ -231,6 +251,15 @@ export async function projectRoutes(ctx) {
       pr.id, kind, planned, done, note || null, me.id, me.name, now).run();
     await q("UPDATE projects SET updated_at=? WHERE id=?", now, pr.id).run();
     await audit(env, me, "project", pr.id, kind, "", (planned || "") + (done ? " 完成 " + done : ""), note);
+    try {
+      const { emitEvent } = await import("./messaging.js");
+      const label = { shipping: "送货", install: "安装", note: "备注" }[kind] || kind;
+      const summary = kind === "note" ? `现场备注：${note}` :
+        `${label}${done ? "已完成 " + done : ""}${planned ? (done ? "（计划 " + planned + "）" : "计划 " + planned) : ""}` + (note ? "：" + note : "");
+      await emitEvent(env, { entity: "project", entity_id: pr.id, project_id: pr.id, customer_id: pr.customer_id,
+        actor_id: me.id, actor_name: me.name, actor_role: me.role, action: "node_" + kind,
+        summary, to_val: done ? "完成" : (planned || ""), created_at: now });
+    } catch { }
     return json({ ok: true, id: Number(r.meta.last_row_id) });
   }
 
@@ -251,6 +280,13 @@ export async function projectRoutes(ctx) {
     await q("UPDATE projects SET drawing_version=?, drawing_key=?, updated_at=? WHERE id=?", ver, key, now, pr.id).run();
     await q("INSERT INTO project_nodes(project_id,kind,note,actor_id,actor_name,created_at) VALUES(?,?,?,?,?,?)", pr.id, "drawing", `确认图纸 V${ver}` + (reason ? "：" + reason : ""), me.id, me.name, now).run();
     await audit(env, me, "project", pr.id, "drawing", pr.drawing_version ? `V${pr.drawing_version}` : "", `V${ver}`, reason);
+    try {
+      const { emitEvent } = await import("./messaging.js");
+      await emitEvent(env, { entity: "project", entity_id: pr.id, project_id: pr.id, customer_id: pr.customer_id,
+        actor_id: me.id, actor_name: me.name, actor_role: me.role, action: "drawing",
+        summary: `确认图纸更新为 V${ver}` + (reason ? "（" + reason + "）" : ""),
+        from_val: pr.drawing_version ? `V${pr.drawing_version}` : "", to_val: `V${ver}`, created_at: now });
+    } catch { }
     return json({ ok: true, version: ver });
   }
 
