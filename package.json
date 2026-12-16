@@ -11,7 +11,7 @@
     "init:seed": "node init/init.js --mode seed"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.5.0"
   },
   "dependencies": {
     "node-cron": "3.0.3"

@@ -1,9 +1,39 @@
 // 数据库初始化：
 //   clean -> 建表 + 6 个登录账号（5 员工 + 系统管理员 admin），业务数据为空
-//   seed  -> 建表 + 完整演示数据（15 客户 / 561,100 元），仅用于验收
-// 注意：seed.sql 开头会 DELETE FROM users，所以 admin 要在它之后单独补。
+//   seed  -> 建表 + 演示数据（15 客户 / 561,100 元），仅用于验收
+// 首次启动（users 表为空）时自动生成随机口令，写入 data/初始账号.txt；首次登录强制改密。
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
+
+const ACCOUNTS = [
+  [1, "laoban", "老板", "owner"],
+  [2, "dianzhang", "店长", "manager"],
+  [3, "zhangsan", "张三", "sales"],
+  [4, "lisi", "李四", "sales"],
+  [5, "wangwu", "王五", "sales"],
+  [6, "admin", "系统管理员", "owner"],
+];
+const CHARS = "abcdefghjkmnpqrstuvwxyz23456789"; // 去掉易混的 0/o/1/l/i
+const b64 = (b) => b.toString("base64");
+const hashPw = (pw, salt) => b64(crypto.pbkdf2Sync(pw, salt, 100000, 32, "sha256"));
+const nowCN = () => new Date(Date.now() + 8 * 3600e3).toISOString().replace(/\.\d+Z$/, "+08:00");
+
+/** 与 src/index.js 的 hashPw 同算法（PBKDF2-SHA256, 100000 次, 32 字节） */
+function createAccounts(db) {
+  const stmt = db.raw.prepare(
+    "INSERT INTO users(id,username,name,role,pass_hash,salt,must_change,active,created_at) VALUES (?,?,?,?,?,?,1,1,?)");
+  const lines = ["# 初始账号（首次登录后请改密码）。此文件只在首次启动时生成一次，请妥善保管。", ""];
+  for (const [id, username, name, role] of ACCOUNTS) {
+    const pw = Array.from({ length: 10 }, () => CHARS[crypto.randomInt(CHARS.length)]).join("");
+    const salt = crypto.randomBytes(16);
+    stmt.run(id, username, name, role, hashPw(pw, salt), b64(salt), nowCN());
+    lines.push(`${username}\t${pw}\t${name}\t${role}`);
+  }
+  const file = path.join(path.dirname(db.file), "初始账号.txt");
+  fs.writeFileSync(file, lines.join("\n") + "\n");
+  console.log(`[init] 已生成 ${ACCOUNTS.length} 个初始账号，口令见 ${file}`);
+}
 
 export function ensureDatabase(db, { mode = "clean", baseDir }) {
   const read = (p) => fs.readFileSync(path.resolve(baseDir, p), "utf8");
@@ -12,7 +42,5 @@ export function ensureDatabase(db, { mode = "clean", baseDir }) {
 
   if (mode === "seed" && db.count("customers") === 0) db.exec(read("seed.sql"));
 
-  if (db.count("users") === 0) db.exec(read("init/users.sql"));
-
-  if (!db.hasUser("admin")) db.exec(read("init/admin.sql"));
+  if (db.count("users") === 0) createAccounts(db);
 }
