@@ -55,7 +55,7 @@ const dueAfter = (days) => {
   return d.toISOString().slice(0, 10);
 };
 // 推荐岗位（自定义角色 key → 名称），「载入推荐模板」时缺哪个建哪个
-export const TEMPLATE_ROLES = [["gm", "总经理"], ["scheme", "方案"], ["detail", "深化"], ["hw", "后端"], ["butler", "管家"], ["finance", "财务"]];
+export const TEMPLATE_ROLES = [["gm", "总经理"], ["scheme", "方案"], ["detail", "深化"], ["hw", "后端"], ["butler", "交付"], ["finance", "财务"]];
 // 各岗位的默认权限（在 sales 基线上叠加）：让六岗位流程开箱即用
 export const ROLE_PRESETS = {
   scheme: { "project.advance": 1, "issue.handle": 1 },

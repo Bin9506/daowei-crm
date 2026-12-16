@@ -38,7 +38,7 @@ async function viewHome(v){
   const week = ['日','一','二','三','四','五','六'][new Date().getDay()];
   const mine = d.mine || 0, goal = d.goal || 0;
   const isBoss = ['owner','admin'].includes(S.me.role) || hasPerm('cust.view_all');
-  // 看全店的角色才显示客户大图表；岗位员工（销售/方案/深化/后端/管家等）只看自己的待办
+  // 看全店的角色才显示客户大图表；岗位员工（销售/方案/深化/后端/交付等）只看自己的待办
   const showCharts = isBoss && S.cache.chartsOpen === true;
 
   const od = d.overdue || [], td = d.todoDue || [];
@@ -571,7 +571,7 @@ async function viewAdmin(v){
       ${r.builtin ? '' : `<button class="sm danger" onclick="delRole('${r.key}','${esc(r.name)}')">删除</button>`}</span>`}</td></tr>`).join('')}
   </tbody></table>
   <div style="margin-top:14px"><button class="sm pri" onclick="askAddRole()">新增角色</button>
-  <span class="hint" style="margin-left:8px">例如「交付管家」「设计师」「实习销售」</span></div></div>` : '';
+  <span class="hint" style="margin-left:8px">例如「交付交付」「设计师」「实习销售」</span></div></div>` : '';
 
   const rulesCard = (canUser || canRole) ? `<div class="card"><h3>规则 <span class="hint" style="font-weight:400">销售目标 · 蓄水池 · 渠道字典</span></h3>
   <div class="row"><div><label>本月销售目标（元）</label><input id="setGoal" type="number" inputmode="decimal" placeholder="如 300000"></div>
@@ -1168,7 +1168,7 @@ async function saveSettings(){
 }
 function askAddRole(){
   openModal(`<div class="mhead"><h3>新增角色</h3></div>
-  <label>角色名称 *</label><input id="nrName" placeholder="如 交付管家">
+  <label>角色名称 *</label><input id="nrName" placeholder="如 交付交付">
   <label>英文标识 *</label><input id="nrKey" placeholder="如 butler" autocapitalize="none">
   <p class="hint" style="margin-top:8px">创建后可以逐项分配权限。</p>
   <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="addRoleGo()">创建</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
@@ -1755,10 +1755,10 @@ async function saveProj(){ const p=S.cache.proj.project; try{ await api('/projec
 function askCancelProj(){ const p=S.cache.proj.project; openModal(`<div class="mhead"><h3>取消项目</h3></div><p class="hint">取消后保留全部历史记录，不能再推进。</p><label>取消原因 *</label><input id="cpReason"><div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="cancelProjGo()">确认取消</button><button class="ghost" onclick="projTab('info')">返回</button></div>`); }
 async function cancelProjGo(){ const p=S.cache.proj.project; try{ await api('/projects/'+p.id+'/cancel',{method:'POST',body:JSON.stringify({reason:$('#cpReason').value})}); toast('项目已取消','ok'); await openProj(p.id); }catch(e){ toast(e.message,'bad'); } }
 function askAdvance(){ const d=S.cache.proj, p=d.project, next=d.workflow.stages[p.stage_index+1]; const isLast=p.stage_index+1===d.workflow.stages.length-1;
-  const toArrival = next.role==='hw';  // 进入「到货类」阶段：自动双推（管家+后端）
+  const toArrival = next.role==='hw';  // 进入「到货类」阶段：自动双推（交付+后端）
   openModal(`<div class="mhead"><h3>推进到「${esc(next.name)}」</h3></div>
     ${isLast?'<p class="hint">这是最后一个阶段。结案前须验收完成且无未关闭问题。</p>':`<div class="row"><div><label>下一步责任人 *</label>${userSel('adAssignee',p.assignee_id,toArrival?[]:[next.role].filter(Boolean))}</div><div><label>下一步要做什么</label><input id="adStep" value="${esc(next.name)}"></div></div>`}
-    ${toArrival?`<div class="row"><div><label>同时派给的「后端」（跟到货/五金）*</label>${userSel('adHw',0,['hw'])}</div></div><p class="hint" style="margin:-4px 0 8px">下单完成后，管家接送装、后端接「到货/五金」工单，两边同时亮起。</p>`:''}
+    ${toArrival?`<div class="row"><div><label>同时派给的「后端」（跟到货/五金）*</label>${userSel('adHw',0,['hw'])}</div></div><p class="hint" style="margin:-4px 0 8px">下单完成后，交付接送装、后端接「到货/五金」工单，两边同时亮起。</p>`:''}
     <label>备注</label><input id="adNote" placeholder="可填交接说明、现场情况">
     <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="advanceGo()">确认推进</button><button class="ghost" onclick="projTab('log')">返回</button></div>`); }
 async function advanceGo(){ const p=S.cache.proj.project, d=S.cache.proj, next=d.workflow.stages[p.stage_index+1]; const isLast=p.stage_index+1===d.workflow.stages.length-1; const toArrival=next.role==='hw';

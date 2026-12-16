@@ -59,7 +59,7 @@ export function ensureDatabase(db, { mode = "clean", baseDir }) {
           CASE u.role
             WHEN 'owner' THEN '老板' WHEN 'manager' THEN '店长' WHEN 'sales' THEN '销售'
             WHEN 'scheme' THEN '方案' WHEN 'detail' THEN '深化' WHEN 'hw' THEN '后端'
-            WHEN 'butler' THEN '管家' WHEN 'gm' THEN '总经理' WHEN 'admin' THEN '系统管理员'
+            WHEN 'butler' THEN '交付' WHEN 'gm' THEN '总经理' WHEN 'admin' THEN '系统管理员'
             ELSE COALESCE(NULLIF(u.role, ''), '') END,
           CASE WHEN u.active = 1 THEN 'active' ELSE 'leave' END,
           u.created_at, u.created_at
