@@ -204,6 +204,8 @@ const scope = (me) => (isSales(me) ? { sql: " AND owner_id=?", args: [me.id] } :
 const ROLE_RANK = { sales: 1, manager: 2, owner: 3, admin: 4 };
 const ROLE_NAME = { owner: "老板", manager: "店长", sales: "销售", admin: "系统管理员" };
 const BUILTIN_ROLES = ["owner", "manager", "sales", "admin"];
+/* 首次启动预置的岗位（自定义角色）：总经理沿用店长权限，其余按销售基线，老板可在「角色与权限」里改或删 */
+const DEFAULT_CUSTOM_ROLES = [["gm", "总经理", "manager"], ["scheme", "方案", "sales"], ["detail", "深化", "sales"], ["hw", "五金", "sales"], ["butler", "管家", "sales"]];
 const canSeeAll = (r) => (r?.perms?.["cust.view_all"] ? 1 : 0);
 // users.role 的 CHECK 约束已移除（2026-12 迁移）：自定义角色直接落真实 role key；历史 r:<role>|<账号> 前缀仍兼容
 
@@ -215,8 +217,9 @@ async function loadRoles(env, fresh) {
   if (!fresh && ROLES_CACHE.val && now - ROLES_CACHE.at < 30000) return ROLES_CACHE.val;
   const m = {};
   for (const k of BUILTIN_ROLES) m[k] = { key: k, name: ROLE_NAME[k], builtin: 1, perms: normPerms(DEFAULT_PERMS[k], null) };
-  let custom = [];
-  try { custom = JSON.parse((await one(env, "SELECT v FROM settings WHERE k='roles'"))?.v || "[]"); } catch { custom = []; }
+  let custom = [], firstRun = false;
+  try { const raw = (await one(env, "SELECT v FROM settings WHERE k='roles'"))?.v; if (raw == null) firstRun = true; custom = JSON.parse(raw || "[]"); } catch { custom = []; }
+  if (firstRun) custom = DEFAULT_CUSTOM_ROLES.map(([key, name, base]) => ({ key, name, perms: { ...DEFAULT_PERMS[base] } }));
   for (const r of custom) {
     if (!r || !r.key || m[r.key]) continue;
     // 兼容早期只存 see_all / dele 的角色
@@ -229,6 +232,7 @@ async function loadRoles(env, fresh) {
     for (const k of Object.keys(ov)) if (m[k] && !PERM_LOCKED.includes(k)) m[k].perms = normPerms(ov[k], DEFAULT_PERMS[k]);
   } catch {}
   for (const k of PERM_LOCKED) if (m[k]) m[k].perms = allPerms();
+  if (firstRun) await saveRoles(env, m);
   ROLES_CACHE = { at: now, val: m };
   return m;
 }
@@ -850,6 +854,8 @@ async function api(req, env, url) {
       await run(env, "INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", "brand_sub", String(b.brand_sub).trim().slice(0, 20));
     if (b.login_sub !== undefined)
       await run(env, "INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", "login_sub", String(b.login_sub).trim().slice(0, 60));
+  /* 门店外观（店名/主题色/Logo）只有系统管理员 admin 能改；老板等角色不显示也不允许写 */
+  if (['brand_name','brand_sub','login_sub','brand_color','brand_logo'].some(k => b[k] !== undefined) && me.role !== 'admin') return bad("门店外观只能由系统管理员修改", 403);
     if (b.brand_color !== undefined) {
       if (!BRAND_COLORS.includes(String(b.brand_color))) return bad("主题色只能是蓝/绿/紫/红/黑");
       await run(env, "INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", "brand_color", String(b.brand_color));
@@ -1256,17 +1262,17 @@ async function api(req, env, url) {
 
   /* 备份：定时快照 + 手动下载 */
   if (p === "/backups" && m === "GET") {
-    if (!can(me, "user.manage")) return bad("没有权限", 403);
+    if (me.role !== "admin") return bad("只有系统管理员能操作备份", 403);
     const rows = await all(env, "SELECT at,kind,bytes,raw,enc FROM backups ORDER BY at DESC LIMIT 20");
     return json({ rows });
   }
   if (p === "/backups" && m === "POST") {
-    if (!can(me, "user.manage")) return bad("没有权限", 403);
+    if (me.role !== "admin") return bad("只有系统管理员能操作备份", 403);
     const r = await makeBackup(env, "manual");
     return json({ ok: true, ...r });
   }
   if (p === "/backups/latest" && m === "GET") {
-    if (!can(me, "user.manage")) return bad("没有权限", 403);
+    if (me.role !== "admin") return bad("只有系统管理员能操作备份", 403);
     const at = url.searchParams.get("at");
     const row = at ? await one(env, "SELECT * FROM backups WHERE at=?", at) : await one(env, "SELECT * FROM backups ORDER BY at DESC LIMIT 1");
     if (!row) return bad("还没有备份", 404);
@@ -1344,7 +1350,7 @@ async function api(req, env, url) {
 
   /* 交店前清空：账号与设置保留，业务数据整批进回收站 */
   if (p === "/wipe" && m === "POST") {
-    if (!ADMINS.includes(me.role)) return bad("只有老板或系统管理员能清空数据", 403);
+    if (me.role !== "admin") return bad("只有系统管理员能清空数据", 403);
     const b = await body();
     if (String(b.confirm || "").trim() !== "清空") return bad("请按提示输入「清空」两个字");
     const u = await one(env, "SELECT pass_hash,salt FROM users WHERE id=?", me.id);

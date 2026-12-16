@@ -514,7 +514,7 @@ async function viewAdmin(v){
   const logoMark = brand.logo ? `<img src="${brand.logo}" alt="">` : `<svg viewBox="0 0 24 24">${CUBE_SVG}</svg>`;
   const isBoss = S.me.role === 'owner' || S.me.role === 'admin';
 
-  const brandCard = (canUser || canRole) ? `<div class="card"><h3>门店外观 <span class="hint" style="font-weight:400">店名、主题色、Logo 改完全店生效</span></h3>
+  const brandCard = (S.me.role === 'admin') ? `<div class="card"><h3>门店外观 <span class="hint" style="font-weight:400">店名、主题色、Logo 改完全店生效</span></h3>
   <label>店名</label><input id="bdName" value="${esc(brand.name)}" maxlength="20">
   <div class="row"><div><label>侧栏小字</label><input id="bdSub" value="${esc(brand.sub || '')}" maxlength="20"></div>
   <div><label>登录页介绍</label><input id="bdLogin" value="${esc(brand.login_sub || '')}" maxlength="60"></div></div>
@@ -568,19 +568,20 @@ async function viewAdmin(v){
   <textarea id="setCh" rows="4" placeholder="验房渠道&#10;小区渠道">${esc((S.channels || []).join('\n'))}</textarea>
   <div style="margin-top:14px"><button class="sm pri" onclick="saveSettings()">保存规则</button></div></div>` : '';
 
-  const dataCard = canUser ? `<div class="card"><h3>数据导出与备份 <span class="hint" style="font-weight:400">Excel 可直接打开；备份每天 09:10 自动做一份</span></h3>
+  const isAdminAcc = S.me.role === 'admin';
+const dataCard = (canUser || isAdminAcc) ? `<div class="card"><h3>数据导出与备份 <span class="hint" style="font-weight:400">Excel 可直接打开；备份每天 09:10 自动做一份</span></h3>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
     <button class="sm" onclick="dlExport('customers')">导出客户清单</button>
     <button class="sm" onclick="dlExport('followups')">导出跟进记录</button>
     <button class="sm" onclick="dlExport('payments')">导出收款记录</button>
     <button class="sm" onclick="dlExport('deliveries')">导出交付进场</button>
   </div>
-  <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+${isAdminAcc ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
     <button class="sm pri" onclick="dlBackup()">下载最新备份</button>
     <button class="sm ghost" onclick="doBackup()">立即备份一份</button>
     <span class="hint" id="bkInfo"></span>
-  </div>
-  ${isBoss ? `<div class="danger-zone"><div><b>清空全部数据</b><span>交店前把演示/模拟数据清干净。账号、店名和规则保留；客户、跟进、收款全部进回收站，30 天内可整批恢复；旧备份一并清掉。</span></div>
+</div>` : ''}
+  ${isAdminAcc ? `<div class="danger-zone"><div><b>清空全部数据</b><span>交店前把演示/模拟数据清干净。账号、店名和规则保留；客户、跟进、收款全部进回收站，30 天内可整批恢复；旧备份一并清掉。</span></div>
     <button class="sm danger" onclick="askWipe()">清空全部数据</button></div>` : ''}</div>` : '';
 
   const trashRows = (tr.rows || []).map(r => `<tr>
@@ -1004,11 +1005,12 @@ function askAddUser(){
   <div class="row"><div><label>登录账号 *</label><input id="auName" autocapitalize="none" placeholder="拼音，如 zhaoliu"></div>
     <div><label>姓名 *</label><input id="auReal" placeholder="赵六"></div>
     <div><label>角色</label><select id="auRole">${(S.rolesMeta||[]).filter(r=>!r.locked).map(r=>`<option value="${r.key}">${esc(r.name)}</option>`).join('')}</select></div></div>
-  <label>初始密码</label><input id="auPw" value="${genPw()}" readonly>
+  <label>初始密码（8 位，员工首次登录后须改密）</label><div style="display:flex;gap:8px"><input id="auPw" value="${genPw()}" readonly style="flex:1"><button class="sm" onclick="copyPw()">复制</button></div>
   <p class="hint" style="margin-top:8px">账号密码请当面告知员工，首次登录后让他自己改。</p>
   <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="addUserGo()">创建</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
 }
-function genPw(){ return 'dw' + Math.random().toString(36).slice(2,8); }
+function genPw(){ const c='abcdefghjkmnpqrstuvwxyz23456789'; return Array.from({length:8},()=>c[Math.floor(Math.random()*c.length)]).join(''); }
+function copyPw(){ const v=$('#auPw').value; (navigator.clipboard?navigator.clipboard.writeText(v):Promise.reject()).then(()=>toast('口令已复制','ok')).catch(()=>{ $('#auPw').select(); toast('请长按选中后复制','warn'); }); }
 async function addUserGo(){
   const username = ($('#auName').value||'').trim().toLowerCase(), name = ($('#auReal').value||'').trim();
   if(!username||!name){ toast('账号和姓名都要填', 'bad'); return; }
@@ -1088,7 +1090,7 @@ function askPassword(mine){
   <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="changePw()">确认修改</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
 }
 async function changePw(){
-  try{ await api('/me/password', {method:'POST', body:JSON.stringify({old:$('#opPw').value, password:$('#npPw').value})});
+  try{ await api('/me/password', {method:'POST', body:JSON.stringify({old_password:$('#opPw').value, new_password:$('#npPw').value})});
     toast('密码已修改', 'ok'); closeModal();
   }catch(e){ toast(e.message, 'bad'); }
 }
