@@ -53,7 +53,7 @@ export async function hrRoutes(ctx) {
   /* 可分配负责人：在职员工（含未开通账号的） */
   if (p === "/assignees" && m === "GET") {
     const rows = (await q(DB, `SELECT e.id emp_id,e.employee_no,e.name,e.department,e.position,e.avatar,u.id,u.role
-      FROM employees e JOIN users u ON u.id=e.user_id WHERE e.status='active' AND u.active=1 ORDER BY e.id`).all()).results || [];
+      FROM employees e JOIN users u ON u.id=e.user_id WHERE e.status='active' AND u.active=1 AND u.username<>'admin' ORDER BY e.id`).all()).results || [];
     const allRoles = (await q(DB, "SELECT user_id,role_key FROM user_roles").all()).results || [];
     const byUser = {};
     for (const r of allRoles) (byUser[r.user_id] = byUser[r.user_id] || []).push(r.role_key);
@@ -76,7 +76,7 @@ export async function hrRoutes(ctx) {
         (SELECT COUNT(*) FROM projects p WHERE (p.owner_id=e.user_id OR p.assignee_id=e.user_id) AND p.status='active') proj_n,
         (SELECT COUNT(*) FROM issues i WHERE i.assignee_id=e.user_id AND i.status<>'closed') issue_n
       FROM employees e LEFT JOIN users u ON u.id=e.user_id LEFT JOIN employees mgr ON mgr.id=e.manager_id
-      ORDER BY e.id`).all()).results || [];
+      WHERE (u.username IS NULL OR u.username<>'admin') ORDER BY e.id`).all()).results || [];
     const allRoles = (await q(DB, "SELECT user_id,role_key FROM user_roles").all()).results || [];
     const byUser = {};
     for (const r of allRoles) (byUser[r.user_id] = byUser[r.user_id] || []).push(r.role_key);

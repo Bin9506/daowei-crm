@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
 <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png?v=3">
 <link rel="manifest" href="/manifest.json?v=3">
-<link rel="prefetch" href="/app.js?v=40" as="script" fetchpriority="low">
+<link rel="prefetch" href="/app.js?v=41" as="script" fetchpriority="low">
 <style>
 :root{
   --bg:#f6f7f9; --surface:#ffffff; --line:#e6e8ed; --line2:#f0f1f4;
@@ -945,7 +945,7 @@ function render(){
   else if(S.tab==='stats') viewStats(v);
   else if(S.tab==='finance') viewFinance(v);
   else if(S.tab==='admin') viewAdmin(v); }
-  const w = $('#who'); if(w) w.textContent = (S.me.name||'') + (S.roles[S.me.role] && S.roles[S.me.role]!==S.me.name ? ' · '+S.roles[S.me.role] : '');
+  const w = $('#who'); const isSys = S.me.role==='admin' || S.me.username==='admin'; if(w) w.textContent = isSys ? '系统维护' : ((S.me.name||'') + (S.roles[S.me.role] && S.roles[S.me.role]!==S.me.name ? ' · '+S.roles[S.me.role] : ''));
   if(typeof paintTopUser==='function') paintTopUser();
   if(typeof paintBell==='function') paintBell();
   if(typeof paintMsgBell==='function') paintMsgBell();
@@ -954,10 +954,13 @@ function render(){
 function toggleSide(){ document.body.classList.toggle('side-collapsed'); try{ localStorage.setItem('sideCollapsed', document.body.classList.contains('side-collapsed') ? '1' : '0'); }catch(e){} }
 try{ if(localStorage.getItem('sideCollapsed')==='1') document.body.classList.add('side-collapsed'); }catch(e){}
 function paintTopUser(){
+  const isSys = (S.me && (S.me.role === 'admin' || S.me.username === 'admin'));
   const nm = (S.me && S.me.name) || '';
   const av = document.getElementById('tAv'), tn = document.getElementById('tName');
-  if(av) av.textContent = nm ? nm.slice(0,1) : '?';
-  if(tn) tn.textContent = nm;
+  // 系统管理员不在任何地方显示实名
+  if(av) av.textContent = isSys ? '' : (nm ? nm.slice(0,1) : '?');
+  if(tn) tn.textContent = isSys ? '' : nm;
+  const tu = document.querySelector('.tuser'); if(tu) tu.style.display = isSys ? 'none' : '';
 }
 async function boot(){
   try{
@@ -1013,7 +1016,7 @@ function ensureApp(){
   if(_appP) return _appP;
   _appP = new Promise((res, rej)=>{
     const sc = document.createElement('script');
-    sc.src = '/app.js?v=40';
+    sc.src = '/app.js?v=41';
 
 sc.onload = ()=>{ res(); const iss = document.createElement('script'); iss.src = '/issues.js'; document.head.appendChild(iss); };
     sc.onerror = ()=>{ _appP = null; rej(new Error('应用脚本加载失败，请刷新重试')); };
