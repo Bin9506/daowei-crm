@@ -219,6 +219,19 @@ export async function issueRoutes(ctx) {
     return json({ ok: true, status: "closed" });
   }
 
+  // 遗留问题后续安排（未关闭问题指定后续负责人/截止，结案校验用）
+  if (act === "/follow" && m === "POST") {
+    if (!can(me, "project.edit") && !can(me, "project.close")) return bad("当前角色没有安排遗留问题的权限", 403);
+    if (i.status === "closed") return bad("已关闭的问题无需安排后续，如需跟进请重开");
+    const oid = Number(b.follow_owner_id) || 0;
+    if (oid && !(await q(DB, "SELECT 1 x FROM employees WHERE user_id=? AND status='active'", oid).first())) return bad("后续负责人须为在职员工");
+    const due = String(b.follow_due_at || "").slice(0, 10);
+    await q(DB, "UPDATE issues SET follow_owner_id=?, follow_due_at=?, follow_note=?, updated_at=? WHERE id=?", oid || null, due || null, String(b.follow_note || "").slice(0, 200) || null, now, id).run();
+    await log(DB, i, "follow", me, i.status, i.status, "安排后续：" + (oid || "") + " / " + due, now);
+    await audit(env, me, "issue", id, "follow", "", (oid || "") + " " + due, String(b.follow_note || ""));
+    return json({ ok: true });
+  }
+
   // 重开
   if (act === "/reopen" && m === "POST") {
     if (!can(me, "issue.close")) return bad("当前角色没有「重开问题单」权限", 403);

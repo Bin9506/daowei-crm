@@ -53,6 +53,19 @@ const cid = j.id;
 const pid = j.id;
 
 check("财务登录", await loginAs("fin1", "pass1234"));
+// 仅 view 的财务不能改合同额（先验证权限隔离）
+[s, j] = await call("POST", "/api/finance/contract", { project_id: pid, contract_amount: 50000 });
+check("仅有 finance.view 不能改合同额", s === 403, `${s} ${j?.error || ""}`);
+[s, j] = await call("POST", "/api/finance/payment", { project_id: pid, amount: -100 });
+check("财务默认无登记收款权限", s === 403, `${s}`);
+// 老板给 finance 角色授予写权限
+check("老板登录(授权)", await login("laoban"));
+[s, j] = await call("GET", "/api/roles/finance");
+const finPerms = (s === 200 && j.perms) ? { ...j.perms } : {};
+finPerms["finance.write_contract"] = 1; finPerms["finance.write_payment"] = 1; finPerms["finance.assign_payment"] = 1;
+[s, j] = await call("PATCH", "/api/roles/finance", { perms: finPerms });
+check("老板授予财务写权限", s === 200, `${s} ${j?.error || ""}`);
+check("财务重新登录", await loginAs("fin1", "pass1234"));
 [s, j] = await call("GET", "/api/finance/overview");
 check("财务可看总览", s === 200, `${s} ${j?.error || ""}`);
 [s, j] = await call("GET", `/api/customers/${cid}`);
@@ -63,6 +76,8 @@ check("财务没有人员管理权限", s === 403, `${s}`);
 check("财务设置合同金额", s === 200, `${s} ${j?.error || ""}`);
 [s, j] = await call("POST", "/api/finance/payment", { project_id: pid, amount: 20000, kind: "定金" });
 check("财务登记收款", s === 200, `${s} ${j?.error || ""}`);
+[s, j] = await call("POST", "/api/finance/payment", { project_id: pid, amount: -5 });
+check("负数收款被拒", s === 400, `${s} ${j?.error || ""}`);
 [s, j] = await call("GET", "/api/finance/overview");
 let pr = (j.projects || []).find(x => x.id === pid);
 check("总览显示合同/已收/欠款按订单", pr && pr.contract_amount === 50000 && pr.paid === 20000 && pr.balance === 30000, JSON.stringify(pr && { c: pr.contract_amount, p: pr.paid, b: pr.balance }));
@@ -73,7 +88,10 @@ const payId = (j.rows || [])[0]?.id;
 check("财务不能删除收款", s === 403, `${s} ${j?.error || ""}`);
 
 // 退款申请 → 财务不能自批 → 老板批准 → 财务执行冲销
+const payRow = (await call("GET", "/api/finance/payments?project_id=" + pid))[1].rows.find(x => x.amount > 0);
 [s, j] = await call("POST", "/api/finance/refund-request", { project_id: pid, amount: 5000, reason: "多收部分" });
+check("退款必须关联原收款", s === 400, `${s} ${j?.error || ""}`);
+[s, j] = await call("POST", "/api/finance/refund-request", { project_id: pid, payment_id: payRow.id, amount: 5000, reason: "多收部分" });
 const rfId = j.id;
 check("财务发起退款申请", s === 200 && rfId, `${s} ${j?.error || ""}`);
 [s, j] = await call("POST", `/api/finance/refunds/${rfId}/approve`, {});

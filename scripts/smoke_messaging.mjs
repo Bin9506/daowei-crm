@@ -61,7 +61,7 @@ check("创建项目给管家", s === 200 && j.ok, `${s} ${j?.error || ""}`); con
 // 老板推进到下一阶段，指派给管家(70)
 const [, wf] = await call("GET", "/api/workflow");
 const stages = wf.workflow.stages;
-[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: stages[1].key, assignee_id: 70, note: "交接给管家" });
+[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: stages[1].key, assignee_id: 70, note: "交接给管家", reason: "测试（跳交接）" });
 check("推进并指派管家", s === 200, `${s} ${j?.error || ""}`);
 
 // 管家应收到「下一岗位待办」消息

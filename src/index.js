@@ -201,6 +201,9 @@ const PERM_DEF = [
   { g: "财务", k: "finance.view", n: "查看应收/收款（最小字段）", d: "仅客户姓名/订单/合同/已收/欠款/收款流水" },
   { g: "财务", k: "finance.refund", n: "发起退款申请", d: "不能删除收款、不能自行批准退款" },
   { g: "财务", k: "finance.approve", n: "审批退款", d: "老板/店长或有审批权的人" },
+  { g: "财务", k: "finance.write_contract", n: "设置合同金额", d: "修改订单合同额" },
+  { g: "财务", k: "finance.write_payment", n: "登记收款", d: "按订单登记收款" },
+  { g: "财务", k: "finance.assign_payment", n: "收款归属订单", d: "把未归属收款分配到订单" },
 ];
 const PERM_KEYS = PERM_DEF.map(x => x.k);
 const allPerms = () => Object.fromEntries(PERM_KEYS.map(k => [k, 1]));
@@ -211,7 +214,7 @@ const DEFAULT_PERMS = {
     "fu.other": 1, "deal.quote": 1, "deal.pay": 1, "deal.deliver": 1, "cust.assign": 1, "cust.pool": 1,
     "cust.claim": 1, "cust.del": 0, "stats.view": 1, "audit.view": 0, "user.manage": 0, "role.manage": 0,
     "project.view_all": 1, "project.create": 1, "project.edit": 1, "project.advance": 1, "project.correct": 1, "project.drawing": 1, "project.cancel": 1, "project.close": 1,
-    "issue.assign": 1, "issue.handle": 1, "issue.review": 1, "issue.close": 1, "finance.approve": 1 },
+    "issue.assign": 1, "issue.handle": 1, "issue.review": 1, "issue.close": 1, "finance.approve": 1, "finance.write_contract": 1, "finance.write_payment": 1, "finance.assign_payment": 1 },
   sales: { "cust.view_all": 0, "cust.create": 1, "cust.edit": 1, "cust.edit_other": 0, "cust.phone": 1,
     "fu.other": 0, "deal.quote": 1, "deal.pay": 1, "deal.deliver": 0, "cust.assign": 0, "cust.pool": 0,
     "cust.claim": 1, "cust.del": 0, "stats.view": 1, "audit.view": 0, "user.manage": 0, "role.manage": 0,
@@ -222,7 +225,7 @@ const DEFAULT_PERMS = {
     "cust.claim": 0, "cust.del": 0, "stats.view": 0, "audit.view": 0, "user.manage": 0, "role.manage": 0,
     "project.view_all": 0, "project.create": 0, "project.edit": 0, "project.advance": 0, "project.correct": 0, "project.drawing": 0, "project.cancel": 0, "project.close": 0,
     "issue.assign": 0, "issue.handle": 0, "issue.review": 0, "issue.close": 0,
-    "finance.view": 1, "finance.refund": 1, "finance.approve": 0 },
+    "finance.view": 1, "finance.refund": 1, "finance.approve": 0, "finance.write_contract": 0, "finance.write_payment": 0, "finance.assign_payment": 0 },
 };
 const normPerms = (p, base) => {
   const out = {};

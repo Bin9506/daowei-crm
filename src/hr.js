@@ -145,34 +145,46 @@ export async function hrRoutes(ctx) {
     const b = await body();
     const rolesMap = await loadRoles(env);
     const myRank = Math.max(...(me.roles || [me.role]).map(k => rankOf(null, k)));
+    // P1-10 原子操作：先完成全部校验，再一次 batch 写入账号 + 角色，任一步失败不留部分变更
+    const hasAccount = !!(u.pass_hash && u.salt);
     const sets = [], args = [];
-    if (Array.isArray(b.roles)) {
-      const keys = [...new Set(b.roles.map(x => String(x)).filter(k => rolesMap[k]))];
-      for (const k of keys) {
+    const roleKeys = Array.isArray(b.roles) ? [...new Set(b.roles.map(x => String(x)).filter(k => rolesMap[k]))] : null;
+    if (roleKeys) {
+      for (const k of roleKeys) {
         if (k === "admin" && !isSysAdmin(me)) return bad("系统管理员只能由运维授予", 403);
         if (!isSysAdmin(me) && rankOf(rolesMap, k) >= myRank) return bad("不能授予权限不低于自己的角色", 403);
       }
-      await q(DB, "DELETE FROM user_roles WHERE user_id=?", u.id).run();
-      for (const k of keys) await q(DB, "INSERT OR IGNORE INTO user_roles(user_id,role_key) VALUES(?,?)", u.id, k).run();
-      sets.push("role=?"); args.push(keys[0] || "");
-      await audit(env, me, "user", u.id, "roles", "", keys.join(","), "");
     }
-    const hasAccount = !!(u.pass_hash && u.salt);
     if (!hasAccount) {
       const un = String(b.username || "").trim();
       if (!/^[a-z0-9_.-]{3,20}$/i.test(un)) return bad("账号 3-20 位字母/数字");
       if (await q(DB, "SELECT 1 x FROM users WHERE username=? AND id<>?", un, u.id).first()) return bad("该登录账号已存在");
       if (!b.password || String(b.password).length < 6) return bad("密码至少 6 位");
-      const salt = newSalt();
-      sets.push("username=?", "salt=?", "pass_hash=?", "must_change=?"); args.push(un, salt, await hashPw(String(b.password), salt), 1);
-      await audit(env, me, "user", u.id, "account_open", "", un, "");
     } else if (b.password) {
       if (String(b.password).length < 6) return bad("密码至少 6 位");
+    }
+    // 校验全部通过后再构建写入语句
+    if (roleKeys) { sets.push("role=?"); args.push(roleKeys[0] || ""); }
+    if (!hasAccount) {
+      const un = String(b.username || "").trim();
+      const salt = newSalt();
+      sets.push("username=?", "salt=?", "pass_hash=?", "must_change=?"); args.push(un, salt, await hashPw(String(b.password), salt), 1);
+    } else if (b.password) {
       const salt = newSalt();
       sets.push("salt=?", "pass_hash=?", "must_change=?"); args.push(salt, await hashPw(String(b.password), salt), 1);
-      await q(DB, "DELETE FROM sessions WHERE user_id=?", u.id).run();
     }
-    if (sets.length) { args.push(u.id); await q(DB, `UPDATE users SET ${sets.join(",")} WHERE id=?`, ...args).run(); }
+    if (!sets.length && !roleKeys) return bad("没有要修改的内容");
+    const stmts = [];
+    if (sets.length) stmts.push(DB.prepare(`UPDATE users SET ${sets.join(",")} WHERE id=?`).bind(...args, u.id));
+    if (roleKeys) {
+      stmts.push(DB.prepare("DELETE FROM user_roles WHERE user_id=?").bind(u.id));
+      for (const k of roleKeys) stmts.push(DB.prepare("INSERT OR IGNORE INTO user_roles(user_id,role_key) VALUES(?,?)").bind(u.id, k));
+    }
+    if (b.password || !hasAccount) stmts.push(DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(u.id));
+    await DB.batch(stmts);
+    if (roleKeys) await audit(env, me, "user", u.id, "roles", "", roleKeys.join(","), "");
+    if (!hasAccount) await audit(env, me, "user", u.id, "account_open", "", String(b.username || "").trim(), "");
+    else if (b.password) await audit(env, me, "user", u.id, "password", "", "", "");
     return json({ ok: true });
   }
 

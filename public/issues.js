@@ -38,6 +38,7 @@ function isActions(i){
   if (st === 'assigned' && mine) b.push(`<button class="sm pri" onclick="isAccept(${i.id})">接单</button>`);
   if (st === 'working' && mine) b.push(`<button class="sm pri" onclick="isAskSubmit(${i.id})">提交复核</button>`);
   if (st === 'review' && hasPerm('issue.review')) b.push(`<button class="sm pri" onclick="isAskReview(${i.id})">复核</button>`);
+  if (st !== 'closed' && (hasPerm('project.edit') || hasPerm('project.close'))) b.push(`<button class="sm ghost" onclick="isAskFollow(${i.id})">安排后续</button>`);
   if (st !== 'closed' && hasPerm('issue.close')) b.push(`<button class="sm danger" onclick="isAskClose(${i.id})">关闭</button>`);
   if (st === 'closed' && hasPerm('issue.close')) b.push(`<button class="sm" onclick="isAskReopen(${i.id})">重开</button>`);
   return b.join('');
@@ -173,3 +174,22 @@ async function isReopenGo(id){
 }
 
 window.issueListHtml = issueListHtml;
+
+/* 遗留问题后续安排（指定后续负责人+截止，结案校验用） */
+async function isAskFollow(id){
+  let as=[]; try{ as=(await api('/assignees')).rows; }catch(e){}
+  openModal(`<div class="mhead"><h3>安排遗留问题后续</h3></div>
+    <p class="hint">未关闭问题结案前必须指定后续负责人和截止日期（或直接关闭）。</p>
+    <label>后续负责人（在职员工）*</label><select id="foOwner"><option value="">请选择</option>${as.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select>
+    <label>截止日期 *</label><input id="foDue" type="date">
+    <label>说明</label><input id="foNote" placeholder="如：等工厂补件到货后上门">
+    <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="isFollowGo(${id})">保存</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
+}
+async function isFollowGo(id){
+  const owner=Number($('#foOwner').value)||0, due=$('#foDue').value;
+  if(!owner){ toast('请选择后续负责人','bad'); return; }
+  if(!due){ toast('请选择截止日期','bad'); return; }
+  try{ await api('/issues/'+id+'/follow',{method:'POST',body:JSON.stringify({follow_owner_id:owner, follow_due_at:due, follow_note:($('#foNote').value||'').trim()})});
+    toast('已安排后续','ok'); closeModal(); if(S.cache.proj){ await openProj(S.cache.proj.project.id); projTab('issue'); }
+  }catch(e){ toast(e.message,'bad'); }
+}

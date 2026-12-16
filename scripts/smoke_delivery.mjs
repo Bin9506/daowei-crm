@@ -70,7 +70,7 @@ const firstStage = j.workflow.stages[0].key, secondStage = j.workflow.stages[1].
 [s, j] = await call("GET", "/api/customers/1"); check("客户详情带交付项目", s === 200 && j.customer.projects.length === 2, `${j.customer?.projects?.length} 个`);
 
 // 阶段
-[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: secondStage }); check("阶段推进（未选负责人默认项目负责人）", s === 200, j?.error);
+[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: secondStage, reason: "测试推进（跳交接）" }); check("阶段推进（带原因，老板更正权限）", s === 200, j?.error);
 [s, j] = await call("GET", `/api/projects/${pid}`); check("负责人默认=项目负责人", j.project.stage === secondStage && j.project.assignee_id === 1, `assignee=${j.project?.assignee_id}`);
 [s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: firstStage }); check("回退缺原因被拒", s === 400, j?.error);
 [s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: firstStage, reason: "点错了" }); check("有原因回退成功", s === 200, j?.error);

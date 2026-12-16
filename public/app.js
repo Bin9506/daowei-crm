@@ -1661,12 +1661,23 @@ async function projTab(t){
     const acs = d.acceptances || [];
     const canAcc = (hasPerm('project.edit') || hasPerm('project.close')) && active;
     const canPrep = canAcc;
-    const prepCard = canPrep ? `<div class="card" style="margin-bottom:12px"><h3>结案准备 <span class="hint" style="font-weight:400">欠款 / 归档（结案前校验）</span></h3>
+    // 归档逐项状态
+    let ai = {}; try { ai = p.archive_items ? JSON.parse(p.archive_items) : {}; } catch (e) { ai = {}; }
+    const ARCHIVE = [['contract','合同资料'],['drawing','确认图纸'],['handover','交接记录'],['acceptance','验收记录'],['payment','收款/欠款记录']];
+    const archiveRows = ARCHIVE.map(([k,label])=>{
+      const cur = ai[k] || {}; const st = cur.status || '';
+      return `<div class="kv" style="border-bottom:1px solid var(--line2);padding:6px 0"><div class="k" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <b style="min-width:110px">${label}</b>
+        <select class="arcSt" data-key="${k}"><option value="" ${st===''?'selected':''}>未确认</option><option value="done" ${st==='done'?'selected':''}>已完成</option><option value="na" ${st==='na'?'selected':''}>不适用</option></select>
+        <input class="arcRs" data-key="${k}" placeholder="不适用原因（选不适用必填）" value="${esc(cur.reason||'')}" style="flex:1;min-width:160px">
+      </div></div>`;
+    }).join('');
+    const prepCard = canPrep ? `<div class="card" style="margin-bottom:12px"><h3>结案准备 <span class="hint" style="font-weight:400">欠款 / 归档（结案前逐项校验）</span></h3>
       <div class="row"><div><label>未收金额（元）</label><input id="cbAmt" type="number" value="${p.close_balance_amount||''}"></div>
       <div><label>欠款原因</label><input id="cbReason" value="${esc(p.close_balance_reason||'')}" placeholder="如：尾款约定验收后 30 天付"></div></div>
-      <div class="row"><div><label>跟进人</label><select id="cbOwner"><option value="">—</option></select></div>
-      <div><label>下次跟进</label><input id="cbNext" type="date" value="${esc(p.close_next_follow_at||'')}"></div></div>
-      <label style="display:flex;align-items:center;gap:6px;margin-top:8px"><input type="checkbox" id="cbArchive" ${p.archive_ok?'checked':''}> 资料归档已确认（图纸/验收/合同齐全，或已标不适用）</label>
+      <div class="row"><div><label>跟进人（欠款&gt;0时必填，须在职）</label><select id="cbOwner"><option value="">—</option></select></div>
+      <div><label>下次跟进（欠款&gt;0时必填）</label><input id="cbNext" type="date" value="${esc(p.close_next_follow_at||'')}"></div></div>
+      <label style="margin-top:12px;display:block"><b>归档逐项确认</b></label>${archiveRows}
       <div style="margin-top:10px"><button class="sm pri" onclick="saveClosePrep(${p.id})">保存结案准备</button></div>
     </div>` : '';
     body = prepCard + `<div class="card" style="margin-bottom:12px"><h3>验收记录 · ${acs.length}</h3>
@@ -1674,6 +1685,7 @@ async function projTab(t){
         ${a.has_legacy?`<p class="tc" style="color:#b42318">遗留问题：${esc(a.legacy_note||'')}</p>`:''}
         ${a.photo_key?`<a href="/api/file?key=${encodeURIComponent(a.photo_key)}" target="_blank"><img class="thumb" src="/api/file?key=${encodeURIComponent(a.photo_key)}"></a>`:''}
       </div>`).join('')||emptyBox('还没有验收记录')}
+      ${(d.issues||[]).filter(i=>i.status!=='closed').length?`<p class="hint" style="margin-top:10px;color:var(--bad)">还有 ${(d.issues||[]).filter(i=>i.status!=='closed').length} 个未关闭问题：结案前需关闭，或在问题单里为其指定「后续负责人+截止」</p>`:''}
       ${canAcc?`<div class="row" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line2)">
         <div><label>验收时间</label><input id="acAt" type="date"></div>
         <div><label>确认人</label><input id="acBy" placeholder="客户/签字人"></div>
@@ -1975,21 +1987,35 @@ async function askHandover(){
   const wf=d.workflow, next=wf.stages[d.project.stage_index+1]; if(!next){ toast('已是最后阶段','bad'); return; }
   const roleUsers = as.filter(x=>(x.roles||[]).includes(next.role));
   const list = roleUsers.length?roleUsers:as;
-  const base = [ {key:'contract',label:'合同资料',required:true}, {key:'address',label:'地址与交期已确认',required:true}, {key:'payment',label:'收款/定金状态已登记',required:true}, {key:'legacy',label:'遗留问题已说明',required:false} ];
+  // 用后端返回的当前阶段清单模板（不再写死第一阶段）
+  const base = (d.stage_checklist||[]).length ? d.stage_checklist : [];
+  if(!base.length){ toast('当前阶段没有配置交接清单','bad'); return; }
   openModal(`<div class="mhead"><h3>发起交接 · ${esc(wf.stages[d.project.stage_index].name)} → ${esc(next.name)}</h3></div>
     <label>接收人（下一岗位）*</label><select id="hoTo">${list.map(x=>`<option value="${x.id}">${esc(x.name)}（${esc(x.position||'')}）</option>`).join('')}</select>
     <label style="margin-top:10px">交接资料清单</label>
-    <div>${base.map(c=>`<label class="tag" style="display:flex;align-items:center;gap:6px;margin:4px 0;cursor:pointer"><input type="checkbox" class="hoChk" data-key="${c.key}" style="width:auto"> ${esc(c.label)}${c.required?' *':''}</label>`).join('')}</div>
-    <p class="hint">必填资料全部核对后才能完成交接；缺项时接收人可退回。</p>
+    <div>${base.map(c=>`<div style="display:flex;align-items:center;gap:8px;margin:5px 0;flex-wrap:wrap">
+      <label style="display:flex;align-items:center;gap:5px;cursor:pointer;min-width:150px"><input type="checkbox" class="hoChk" data-key="${c.key}" style="width:auto"> ${esc(c.label)}${c.required?' *':''}</label>
+      <label style="display:flex;align-items:center;gap:4px;font-size:12px;color:var(--mut)"><input type="checkbox" class="hoNa" data-key="${c.key}" style="width:auto"> 不适用</label>
+      <input class="hoNaReason" data-key="${c.key}" placeholder="不适用原因（选不适用必填）" style="flex:1;min-width:140px">
+    </div>`).join('')}</div>
+    <p class="hint">必填资料全部核对后才能完成交接；缺项可「暂存草稿」，接收人也可退回。</p>
     <label>备注</label><input id="hoNote" placeholder="交接说明">
-    <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="handoverGo()">发起交接</button><button class="ghost" onclick="projTab('hand')">返回</button></div>`);
+    <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="handoverGo(false)">发起交接</button><button class="sm" onclick="handoverGo(true)">暂存草稿</button><button class="ghost" onclick="projTab('hand')">取消</button></div>`);
 }
-async function handoverGo(){
+function collectHandoverItems(){
+  const chk = {}; document.querySelectorAll('.hoChk').forEach(x=>chk[x.dataset.key]=x.checked);
+  const na = {}; document.querySelectorAll('.hoNa').forEach(x=>na[x.dataset.key]=x.checked);
+  const rs = {}; document.querySelectorAll('.hoNaReason').forEach(x=>rs[x.dataset.key]=x.value.trim());
+  return Object.keys({...chk,...na}).map(k=>({ key:k, checked:!!chk[k], na:!!na[k], na_reason:rs[k]||'' }));
+}
+async function handoverGo(draft){
   const d=S.cache.proj, p=d.project;
   const to=Number($('#hoTo').value)||0; if(!to){ toast('请选择接收人','bad'); return; }
-  const items=[...document.querySelectorAll('.hoChk')].map(x=>({key:x.dataset.key,checked:x.checked}));
-  try{ await api('/projects/'+p.id+'/handover',{method:'POST',body:JSON.stringify({to_user_id:to,items,note:($('#hoNote').value||'').trim()})});
-    toast('已发起交接，等待接收人确认','ok'); await openProj(p.id); projTab('hand');
+  const items=collectHandoverItems();
+  const naBad = items.filter(x=>x.na && !x.na_reason);
+  if(naBad.length){ toast('标为「不适用」的项请填写原因','bad'); return; }
+  try{ await api('/projects/'+p.id+'/handover',{method:'POST',body:JSON.stringify({to_user_id:to,items,note:($('#hoNote').value||'').trim(),draft:!!draft})});
+    toast(draft?'已暂存草稿':'已发起交接，等待接收人确认','ok'); await openProj(p.id); projTab('hand');
   }catch(e){ toast(e.message,'bad'); }
 }
 async function handoverDecide(hid, act){
@@ -2008,7 +2034,10 @@ async function handoverRejectGo(hid){
   catch(e){ toast(e.message,'bad'); }
 }
 async function saveClosePrep(id){
-  const body={ balance_amount:Number($('#cbAmt').value)||0, balance_reason:($('#cbReason').value||'').trim(), balance_owner_id:Number($('#cbOwner').value)||0, next_follow_at:$('#cbNext').value, archive_ok:!!$('#cbArchive').checked };
+  const items=[...document.querySelectorAll('.arcSt')].map(sel=>({ key:sel.dataset.key, status:sel.value, reason:((document.querySelector('.arcRs[data-key="'+sel.dataset.key+'"]')||{}).value||'').trim() }));
+  const naBad = items.filter(x=>x.status==='na' && !x.reason);
+  if(naBad.length){ toast('标为「不适用」的项请填写原因','bad'); return; }
+  const body={ balance_amount:Number($('#cbAmt').value)||0, balance_reason:($('#cbReason').value||'').trim(), balance_owner_id:Number($('#cbOwner').value)||0, next_follow_at:$('#cbNext').value, archive_items:items };
   try{ await api('/projects/'+id+'/close-prep',{method:'POST',body:JSON.stringify(body)}); toast('已保存结案准备','ok'); await openProj(id); projTab('accept'); }
   catch(e){ toast(e.message,'bad'); }
 }
@@ -2017,7 +2046,8 @@ async function saveClosePrep(id){
 async function viewFinance(v){
   v.innerHTML = '<p class="hint">加载中…</p>';
   let d; try{ d = await api('/finance/overview'); }catch(e){ v.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
-  const canApprove = hasPerm('finance.approve'), canReq = hasPerm('finance.refund') || canApprove, canPay = hasPerm('deal.pay');
+  const canApprove = hasPerm('finance.approve'), canReq = hasPerm('finance.refund') || canApprove;
+  const canPay = hasPerm('finance.write_payment'), canContract = hasPerm('finance.write_contract'), canAssign = hasPerm('finance.assign_payment');
   const sm = d.summary || {};
   const m2 = n => '¥' + money(n || 0);
   const projRow = p => `<tr style="--sc:#2f6bff"><td class="t" data-l="客户/订单"><b>${esc(p.customer_name)} · ${esc(p.name)}</b><span class="sub">${p.status==='active'?'进行中':'已取消'}</span></td>
@@ -2025,13 +2055,13 @@ async function viewFinance(v){
     <td data-l="已收">${m2(p.paid)}</td>
     <td data-l="欠款">${p.balance?`<b style="color:var(--bad)">${m2(p.balance)}</b>`:'—'}</td>
     <td data-l="操作"><span style="display:flex;gap:6px;flex-wrap:wrap">
-      <button class="sm" onclick="finSetContract(${p.id},${p.contract_amount||0})">合同额</button>
+      ${canContract?`<button class="sm" onclick="finSetContract(${p.id},${p.contract_amount||0})">合同额</button>`:''}
       ${canPay?`<button class="sm pri" onclick="finPayment(${p.id},${p.customer_id})">登记收款</button>`:''}
       ${canReq?`<button class="sm" onclick="finRefund(${p.id},${p.customer_id})">退款申请</button>`:''}
       <button class="sm ghost" onclick="finPayments(${p.id})">流水</button></span></td></tr>`;
   const unRow = u => `<tr style="--sc:#d97706"><td class="t" data-l="客户"><b>${esc(u.customer_name)}</b><span class="sub">${esc(String(u.pay_date||'').slice(0,10))} · ${esc(u.kind||'')} · ${esc(u.method||'')}</span></td>
     <td data-l="金额">${m2(u.amount)}</td>
-    <td data-l="操作"><button class="sm" onclick="finAssign(${u.id},${u.customer_id})">归属到订单</button></td></tr>`;
+    <td data-l="操作">${canAssign?`<button class="sm" onclick="finAssign(${u.id},${u.customer_id})">归属到订单</button>`:'<span class="hint">无权限</span>'}</td></tr>`;
   const rfRow = r => `<tr style="--sc:#7a2fd6"><td class="t" data-l="客户/订单"><b>${esc(r.customer_name||'')}${r.project_name?' · '+esc(r.project_name):''}</b><span class="sub">${esc(r.requested_name||'')} · ${esc((r.created_at||'').slice(5,16).replace('T',' '))}</span></td>
     <td data-l="金额">${m2(r.amount)}</td>
     <td data-l="原因">${esc(r.reason||'')}</td>

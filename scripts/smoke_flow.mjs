@@ -73,26 +73,26 @@ for (;;) {
   cur = (await call("GET", `/api/projects/${pid}`))[1].project.stage;
   const ni = idxOf(cur) + 1; if (ni >= st.length) break;
   if (st[ni].name === "深化中") break;
-  const rr = await call("POST", `/api/projects/${pid}/stage`, { to: st[ni].key, assignee_id: 73, note: "方案推进给深化" });
+  const rr = await call("POST", `/api/projects/${pid}/stage`, { to: st[ni].key, assignee_id: 73, note: "方案推进给深化", reason: "测试跳交接" });
   if (rr[0] !== 200) { check("方案推进失败", false, rr[1]?.error); break; }
 }
 // 深化登录
 await loginAs("detail1", P.detail);
 // 深化推进到「深化中」
-[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: kOf("深化中"), assignee_id: 73, note: "开始深化" });
+[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: kOf("深化中"), assignee_id: 73, note: "开始深化", reason: "测试跳交接" });
 check("进深化中", s === 200, `${s} ${j?.error || ""}`);
 // 深化中阶段需图纸才能推进：先传图纸
 const [, up] = await call("POST", "/api/upload", { data: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQAY3Y2wAAAAAElFTkSuQmCC" });
 [s, j] = await call("POST", `/api/projects/${pid}/drawings`, { key: up.key, note: "首版" });
 check("深化上传确认图", s === 200, `${s} ${j?.error || ""}`);
 // 深化推进到"图纸已确认"
-[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: kOf("图纸已确认"), assignee_id: 73, note: "图纸已确认" });
+[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: kOf("图纸已确认"), assignee_id: 73, note: "图纸已确认", reason: "测试跳交接" });
 check("深化确认图纸", s === 200, `${s} ${j?.error || ""}`);
 // 深化推进到"已下单"
-[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: kOf("已下单"), assignee_id: 73, note: "下单" });
+[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: kOf("已下单"), assignee_id: 73, note: "下单", reason: "测试跳交接" });
 check("深化到已下单", s === 200, `${s} ${j?.error || ""}`);
 // 关键：深化下单完成 → 推进到"待到货"(hw阶段)，带 hw_assignee_id=74 + 主负责人管家71 → 双推
-[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: kOf("待到货"), assignee_id: 71, hw_assignee_id: 74, note: "下单完成，交管家+后端" });
+[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: kOf("待到货"), assignee_id: 71, hw_assignee_id: 74, note: "下单完成，交管家+后端", reason: "测试跳交接" });
 check("深化下单完成自动双推", s === 200 && j.auto_issue_id, `${s} auto=${j?.auto_issue_id} ${j?.error || ""}`);
 const autoIssue = j.auto_issue_id;
 
@@ -145,7 +145,7 @@ check("登记验收（带遗留）", s === 200, `${s} ${j?.error || ""}`);
 check("推进到已验收", s === 200, `${s} ${j?.error || ""}`);
 
 // 结案准备：标记归档已确认（本单适用资料以验收/图纸为准）
-[s, j] = await call("POST", `/api/projects/${pid}/close-prep`, { archive_ok: true });
+[s, j] = await call("POST", `/api/projects/${pid}/close-prep`, { archive_items: [{key:"contract",status:"done"},{key:"drawing",status:"done"},{key:"handover",status:"na",reason:"本单跳交接推进"},{key:"acceptance",status:"done"},{key:"payment",status:"done"}] });
 check("标记归档已确认", s === 200, `${s} ${j?.error || ""}`);
 // 管家结案
 [s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: kOf("已结案"), assignee_id: 0, note: "结案", reason: "测试跳阶" });

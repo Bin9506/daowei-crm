@@ -89,7 +89,7 @@ check("主管(有更正权)可代为退回=200，普通接收人限制见实现"
 check("结案被校验拦截（验收/归档/欠款）", s === 400, `${s} ${j?.error || ""}`);
 // 登记验收 + 归档 + 欠款
 await call("POST", `/api/projects/${pid}/acceptance`, { at: "2026-12-20", confirmed_by: "客户", result: "验收通过" });
-[s, j] = await call("POST", `/api/projects/${pid}/close-prep`, { archive_ok: true, balance_amount: 30000, balance_reason: "尾款未付", next_follow_at: "2027-01-10", balance_owner_id: uid });
+[s, j] = await call("POST", `/api/projects/${pid}/close-prep`, { archive_items: [{key:"contract",status:"done"},{key:"drawing",status:"na",reason:"本单无确认图纸"},{key:"handover",status:"done"},{key:"acceptance",status:"done"},{key:"payment",status:"done"}], balance_amount: 30000, balance_reason: "尾款未付", next_follow_at: "2027-01-10", balance_owner_id: uid });
 check("登记结案准备", s === 200, `${s} ${j?.error || ""}`);
 [s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: "closed", assignee_id: 0, note: "结案", reason: "测试跳阶" });
 check("满足条件后可结案", s === 200, `${s} ${j?.error || ""}`);
