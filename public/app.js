@@ -1947,7 +1947,7 @@ async function cancelProjGo(){ const p=S.cache.proj.project; try{ await api('/pr
 function askAdvance(){ const d=S.cache.proj, p=d.project, next=d.workflow.stages[p.stage_index+1]; const isLast=p.stage_index+1===d.workflow.stages.length-1;
   const toArrival = next.role==='hw';  // 进入「到货类」阶段：自动双推（交付+后端）
   openModal(`<div class="mhead"><h3>推进到「${esc(next.name)}」</h3></div>
-    ${isLast?'<p class="hint">这是最后一个阶段。结案前须验收完成且无未关闭问题。</p>':`<div class="row"><div><label>下一步责任人 *</label>${userSel('adAssignee',p.assignee_id,toArrival?[]:[next.role].filter(Boolean))}</div><div><label>下一步要做什么</label><input id="adStep" value="${esc(next.name)}"></div></div>`}
+    ${isLast?'<p class="hint">这是最后一个阶段。结案前须验收完成且无未关闭问题。</p>':`<div class="row"><div><label>下一步责任人（默认按「${esc(next.name)}」岗位自动分配，可改）</label>${userSel('adAssignee',0,toArrival?[]:[next.role].filter(Boolean))}</div><div><label>下一步要做什么</label><input id="adStep" value="${esc(next.name)}"></div></div>`}
     ${toArrival?`<div class="row"><div><label>同时派给的「后端」（跟到货/五金）*</label>${userSel('adHw',0,['hw'])}</div></div><p class="hint" style="margin:-4px 0 8px">下单完成后，交付接送装、后端接「到货/五金」工单，两边同时亮起。</p>`:''}
     <label>备注</label><input id="adNote" placeholder="可填交接说明、现场情况">
     <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="advanceGo()">确认推进</button><button class="ghost" onclick="projTab('log')">返回</button></div>`); }

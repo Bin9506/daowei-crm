@@ -14,7 +14,7 @@ const DEFAULT_WORKFLOW = {
     { key: "installing", name: "待安装",     role: "butler", days: 7 },
     { key: "installed",  name: "已安装",     role: "butler", days: 3 },
     { key: "accepted",   name: "已验收",     role: "butler", days: 3 },
-    { key: "closed",     name: "已结案",     role: "owner" },
+    { key: "closed",     name: "已结案",     role: "butler" },
   ],
   issueTypes: [
     { name: "补件", role: "hw" }, { name: "安装", role: "butler" }, { name: "工厂/木作", role: "detail" },
@@ -336,14 +336,24 @@ export async function projectRoutes(ctx) {
     if (!forward && !can(me, "project.advance")) return bad("当前角色没有「推进阶段」权限", 403);
     if (forward && !can(me, "project.advance")) return bad("当前角色没有「推进阶段」权限", 403);
     // 推进到已验收/结案这一步需要「结案」权限（管家默认具备）
-    if (forward && ti === wf.stages.length - 1 && !can(me, "project.close") && !can(me, "project.correct")) return bad("当前角色没有「结案」权限", 403);
+    if (forward && ti === wf.stages.length - 1 && !can(me, "project.close") && !can(me, "project.correct")) return bad("当前角色没有「结案」权限（交付/店长/老板具备）", 403);
     const last0 = ti === wf.stages.length - 1;
     if (last0) { const cerr = await validateClose(pr); if (cerr) return bad(cerr); }
     const need = wf.stages[from]?.require;
     if (forward && need === "drawing" && !(await q("SELECT id FROM attachments WHERE entity='project' AND entity_id=? AND kind='drawing'", pr.id).first()))
       return bad(`「${stageName(wf, pr.stage)}」阶段必须先上传确认图纸及版本，才能推进`);
     const last = ti === wf.stages.length - 1;
-    const assignee = Number(b.assignee_id) || (last ? 0 : pr.owner_id || 0);
+    // 下一阶段负责人：手选优先；未选则按「下一阶段岗位」自动查找在职员工（岗位职责驱动）；
+    // 都没有则回退订单负责人。老板/管理员不再被强制参与推进。
+    let assignee = Number(b.assignee_id) || 0;
+    if (!assignee && !last) {
+      const nextRole = wf.stages[ti]?.role;
+      if (nextRole) {
+        const auto = await q(`SELECT u.id FROM users u JOIN employees e ON e.user_id=u.id AND e.status='active' WHERE u.active=1 AND (u.role=? OR u.id IN (SELECT user_id FROM user_roles WHERE role_key=?)) ORDER BY u.id LIMIT 1`, nextRole, nextRole).first();
+        if (auto) assignee = Number(auto.id);
+      }
+      if (!assignee) assignee = pr.owner_id || 0;
+    }
     if (!last && !assignee) return bad("请选择下一步负责人");
     if (assignee && !(await isActiveEmployee(env, assignee))) return bad("下一步负责人不存在或已离职");
     const now = nowCN(), note = String(b.note || "").trim().slice(0, 500), reason = String(b.reason || "").trim().slice(0, 200);
@@ -458,8 +468,16 @@ export async function projectRoutes(ctx) {
     const wf = parseWf(pr.workflow) || await workflow(env);
     const from = idxOf(wf, pr.stage), ti = from + 1;
     if (ti >= wf.stages.length) return bad("已是最后阶段，无需交接");
-    const toUid = Number(b.to_user_id) || 0;
-    if (!toUid) return bad("请选择接收人");
+    let toUid = Number(b.to_user_id) || 0;
+    if (!toUid) {
+      // 按下一阶段岗位自动选择接收人
+      const nextRole = wf.stages[ti]?.role;
+      if (nextRole) {
+        const auto = await q("SELECT u.id FROM users u JOIN employees e ON e.user_id=u.id AND e.status='active' WHERE u.active=1 AND (u.role=? OR u.id IN (SELECT user_id FROM user_roles WHERE role_key=?)) ORDER BY u.id LIMIT 1", nextRole, nextRole).first();
+        if (auto) toUid = Number(auto.id);
+      }
+    }
+    if (!toUid) return bad("请选择接收人（未匹配到下一岗位的在职员工）");
     if (!(await isActiveEmployee(env, toUid))) return bad("接收人须为在职员工");
     const toUser = await q("SELECT name FROM users WHERE id=?", toUid).first();
     const base = checklistFor(pr.stage);
