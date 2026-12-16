@@ -1605,6 +1605,8 @@ async function projTab(t){
     const canEdit = hasPerm('project.edit') && active, canCancel = hasPerm('project.cancel') && active;
     body = `<div class="card" style="margin-bottom:12px"><div class="kv">
         <div class="k"><label>安装地址</label><b>${esc(p.install_address||'—')}</b></div>
+        <div class="k"><label>安装师傅</label><b>${esc(p.installer_name||'—')}${p.installer_phone?' '+esc(p.installer_phone):''}</b></div>
+        <div class="k"><label>进场时间</label><b>${p.install_at?esc(p.install_at):'待安排'}</b></div>
         <div class="k"><label>签约参考号</label><b>${esc(p.ref_no||'—')}</b></div>
         <div class="k"><label>约定交付日期</label><b>${esc(p.due_date||'待确认')}</b></div>
         <div class="k"><label>交付负责人</label><b>${esc(p.owner_name||'—')}</b></div>
@@ -1626,6 +1628,15 @@ async function projTab(t){
       ${!canAdv&&!canEdit?'<p class="hint" style="margin:10px 0 0">当前角色没有推进或登记权限。</p>':''}
     </div>
     ${p.stage_due_at?`<div class="card" style="margin-bottom:12px"><h3>本阶段截止 <span class="hint" style="font-weight:400">${esc(p.stage_due_at)}</span></h3>${p.stage_due_reason?`<p class="hint">调整原因：${esc(p.stage_due_reason)}</p>`:''}${active&&hasPerm('project.advance')?`<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><input id="sdDue" type="date" value="${esc(p.stage_due_at)}" style="max-width:160px"><input id="sdReason" placeholder="调整截止的原因"><button class="sm" onclick="saveStageDue(${p.id})">调整截止</button></div>`:''}</div>`:''}
+    <div class="card" style="margin-bottom:12px"><h3>安装安排 <span class="hint" style="font-weight:400">师傅 / 进场时间</span></h3>
+      ${p.installer_name||p.install_at ? `<p class="hint" style="margin:0 0 8px">当前：${esc(p.installer_name||'未指定师傅')} ${esc(p.installer_phone||'')}${p.install_at?' · 进场 '+esc(p.install_at):''}</p>` : '<p class="hint" style="margin:0 0 8px">尚未安排师傅和进场时间</p>'}
+      ${active&&(hasPerm('project.advance')||hasPerm('project.edit')||hasPerm('project.close')) ? `<div class="row">
+        <div><label>安装师傅</label><input id="ipName" value="${esc(p.installer_name||'')}" placeholder="师傅姓名"></div>
+        <div><label>师傅电话</label><input id="ipPhone" value="${esc(p.installer_phone||'')}" placeholder="联系电话"></div>
+        <div><label>进场时间</label><input id="ipAt" type="datetime-local" value="${esc((p.install_at||'').slice(0,16))}"></div>
+        <div class="btncell"><button class="sm pri" onclick="saveInstallPlan(${p.id})">保存安装安排</button></div>
+      </div>` : ''}
+    </div>
     <div class="card"><h3>记录 · ${d.nodes.length}</h3>${d.nodes.map(n=>`<div class="tl-item">
         <div class="th"><b>${KIND[n.kind]||esc(n.kind)}</b><span>${dt(n.created_at)} · ${esc(n.actor_name||'')}</span></div>
         ${n.from_stage?`<p class="tc">${esc(projStage(wf,n.from_stage))} → ${esc(projStage(wf,n.to_stage))}${n.reason?` <span class="hint">（${esc(n.reason)}）</span>`:''}</p>`:''}
@@ -2143,4 +2154,10 @@ async function finAssignGo(payId){
   const pid = Number($('#faProj').value)||0;
   try{ await api('/finance/payments/'+payId+'/assign',{method:'POST',body:JSON.stringify({project_id:pid})}); toast('已归属','ok'); closeModal(); viewFinance($('#view')); }
   catch(e){ toast(e.message,'bad'); }
+}
+
+async function saveInstallPlan(id){
+  try{ await api('/projects/'+id+'/install-plan',{method:'POST',body:JSON.stringify({installer_name:($('#ipName').value||'').trim(), installer_phone:($('#ipPhone').value||'').trim(), install_at:$('#ipAt').value||null})});
+    toast('已保存安装安排','ok'); await openProj(id); projTab('log');
+  }catch(e){ toast(e.message,'bad'); }
 }

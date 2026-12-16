@@ -38,7 +38,7 @@ export async function issueRoutes(ctx) {
   if ((mm = p.match(/^\/projects\/(\d+)\/issues$/)) && m === "POST") {
     const pr = await loadProject(env, me, Number(mm[1]), can);
     if (!pr) return bad("项目不存在，或你没有权限查看", 404);
-    if (!can(me, "project.edit")) return bad("当前角色没有「编辑交付项目」权限", 403);
+    if (!can(me, "project.edit") && !can(me, "issue.assign") && !can(me, "issue.handle")) return bad("当前角色没有提报问题的权限", 403);
     const b = await body();
     const type = String(b.type || "").trim().slice(0, 20), descr = String(b.descr || "").trim().slice(0, 500);
     if (!type) return bad("请选择问题单类型");

@@ -1199,6 +1199,24 @@ async function api(req, env, url) {
     try { await run(env, "INSERT OR IGNORE INTO user_roles(user_id,role_key) VALUES(?,?)", newId, dbRole); } catch { }
     return json({ ok: true, id: newId });
   }
+  let upw = p.match(/^\/users\/(\d+)\/password$/);
+  if (upw && m === "POST") {
+    if (!can(me, "user.manage")) return bad("当前角色没有「人员管理」权限", 403);
+    const id = Number(upw[1]);
+    const u = await one(env, "SELECT id,username,name,role,active FROM users WHERE id=?", id);
+    if (!u) return bad("账号不存在", 404);
+    if (id === me.id) return bad("请用「改我的密码」修改自己的密码");
+    if (u.username === "admin") return bad("系统管理员账号只能在数据库里维护", 403);
+    if (!((await userRank(env, id, u.role)) < meRank(me))) return bad("不能重置权限不低于自己的账号密码", 403);
+    const b = await body();
+    const npw = String(b.password || "");
+    if (npw.length < 6) return bad("密码至少 6 位");
+    const salt = newSalt();
+    await run(env, "UPDATE users SET salt=?,pass_hash=?,must_change=1 WHERE id=?", salt, await hashPw(npw, salt), id);
+    await run(env, "DELETE FROM sessions WHERE user_id=?", id);
+    await audit(env, me, "user", id, "reset_pw", u.name, "", "重置密码");
+    return json({ ok: true });
+  }
   let um = p.match(/^\/users\/(\d+)$/);
   if (um && (m === "PATCH" || m === "DELETE")) {
     const id = Number(um[1]);

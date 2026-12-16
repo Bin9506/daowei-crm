@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
 <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png?v=3">
 <link rel="manifest" href="/manifest.json?v=3">
-<link rel="prefetch" href="/app.js?v=21" as="script" fetchpriority="low">
+<link rel="prefetch" href="/app.js?v=22" as="script" fetchpriority="low">
 <style>
 :root{
   --bg:#f6f7f9; --surface:#ffffff; --line:#e6e8ed; --line2:#f0f1f4;
@@ -757,6 +757,7 @@ td{font-variant-numeric:tabular-nums}
       <span class="sp"></span>
       <span class="tsearch"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
         <input id="gq" placeholder="搜客户 / 电话 / 小区…" onkeydown="if(event.key==='Enter')globalSearch()"></span>
+      <button class="bell" id="pwdBtn" onclick="askPassword(false)" aria-label="改密码" title="改我的密码"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg></button>
       <button class="bell" id="bell" onclick="openBell()" aria-label="提醒" title="提醒">
         <svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/></svg>
         <span id="bellN" class="nbd zero">0</span></button>
@@ -934,7 +935,7 @@ function ensureApp(){
   if(_appP) return _appP;
   _appP = new Promise((res, rej)=>{
     const sc = document.createElement('script');
-    sc.src = '/app.js?v=21';
+    sc.src = '/app.js?v=22';
 
 sc.onload = ()=>{ res(); const iss = document.createElement('script'); iss.src = '/issues.js'; document.head.appendChild(iss); };
     sc.onerror = ()=>{ _appP = null; rej(new Error('应用脚本加载失败，请刷新重试')); };

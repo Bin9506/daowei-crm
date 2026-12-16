@@ -50,4 +50,5 @@ jobs:
       - run: node scripts/smoke_orderflow.mjs
       - run: node scripts/smoke_finance.mjs
       - run: node scripts/smoke_p0p1.mjs
+      - run: node scripts/smoke_fixes.mjs
       - run: node scripts/verify_perms.mjs

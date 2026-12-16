@@ -61,7 +61,7 @@ export const ROLE_PRESETS = {
   scheme: { "project.advance": 1, "issue.handle": 1 },
   detail: { "project.advance": 1, "project.drawing": 1, "issue.handle": 1 },
   hw:     { "issue.handle": 1 },
-  butler: { "project.advance": 1, "project.close": 1, "issue.assign": 1, "issue.handle": 1, "issue.review": 1, "issue.close": 1 },
+  butler: { "project.advance": 1, "project.edit": 1, "project.close": 1, "issue.assign": 1, "issue.handle": 1, "issue.review": 1, "issue.close": 1 },
 };
 
 const parseWf = (s) => { try { const w = JSON.parse(s); return Array.isArray(w.stages) && w.stages.length ? w : null; } catch { return null; } };
@@ -240,7 +240,7 @@ export async function projectRoutes(ctx) {
     if (!can(me, "project.edit")) return bad("当前角色没有「编辑交付项目」权限", 403);
     const b = await body(); const sets = [], args = [];
     const str = (k, col, max) => { if (b[k] !== undefined) { sets.push(`${col}=?`); args.push(String(b[k]).trim().slice(0, max) || null); } };
-    str("name", "name", 40); str("install_address", "install_address", 120); str("ref_no", "ref_no", 40); str("due_date", "due_date", 10); str("handover_note", "handover_note", 500); str("stage_due_at", "stage_due_at", 10); str("stage_due_reason", "stage_due_reason", 200);
+    str("name", "name", 40); str("install_address", "install_address", 120); str("ref_no", "ref_no", 40); str("due_date", "due_date", 10); str("handover_note", "handover_note", 500); str("stage_due_at", "stage_due_at", 10); str("stage_due_reason", "stage_due_reason", 200); str("installer_name", "installer_name", 40); str("installer_phone", "installer_phone", 30); str("install_at", "install_at", 20);
     if (b.owner_id !== undefined) { const oid = Number(b.owner_id); if (!(await isActiveEmployee(env, oid))) return bad("负责人不存在或已离职"); sets.push("owner_id=?"); args.push(oid); }
     if (b.contract_amount !== undefined) { sets.push("contract_amount=?"); args.push(Number(b.contract_amount) || 0); }
     if (!sets.length) return bad("没有要修改的内容");
@@ -536,6 +536,22 @@ export async function projectRoutes(ctx) {
       if (h.from_user_id) await notify(env, { to_id: h.from_user_id, kind: "handover_rejected", project_id: pr.id, title: "交接被退回：" + pr.name, body: me.name + " 退回交接：" + reason, next_step: "补齐资料后重新交接", event_key: "handover_rej:" + hid + ":" + h.from_user_id });
     } catch {}
     return json({ ok: true, status: "rejected" });
+  }
+
+  /* ---------- 安装安排：师傅 / 电话 / 进场时间 ---------- */
+  if ((mm = p.match(/^\/projects\/(\d+)\/install-plan$/)) && m === "POST") {
+    const pr = await loadProject(env, me, Number(mm[1]), can);
+    if (!pr) return bad("项目不存在，或你没有权限查看", 404);
+    if (!can(me, "project.advance") && !can(me, "project.edit") && !can(me, "project.close")) return bad("当前角色没有安排安装的权限", 403);
+    const b = await body();
+    const name = b.installer_name !== undefined ? String(b.installer_name || "").trim().slice(0, 40) : pr.installer_name;
+    const phone = b.installer_phone !== undefined ? String(b.installer_phone || "").trim().slice(0, 30) : pr.installer_phone;
+    const at = b.install_at !== undefined ? (String(b.install_at || "").trim().slice(0, 20) || null) : pr.install_at;
+    await q("UPDATE projects SET installer_name=?, installer_phone=?, install_at=?, updated_at=? WHERE id=?", name || null, phone || null, at, nowCN(), pr.id).run();
+    await q("INSERT INTO project_nodes(project_id,kind,note,planned_at,actor_id,actor_name,created_at) VALUES(?,?,?,?,?,?,?)",
+      pr.id, "install", "安装安排：" + (name || "未指定师傅") + (phone ? " " + phone : "") + (at ? " · 进场 " + at : ""), at ? String(at).slice(0, 10) : null, me.id, me.name, nowCN()).run();
+    await audit(env, me, "project", pr.id, "install_plan", "", (name || "") + " " + (at || ""), "");
+    return json({ ok: true, installer_name: name || null, installer_phone: phone || null, install_at: at });
   }
 
   /* ---------- 结案准备：欠款/归档 ---------- */

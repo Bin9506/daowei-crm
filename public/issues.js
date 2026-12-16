@@ -14,13 +14,18 @@ const isMine = i => !!(S.me && i.assignee_id && S.me.id === i.assignee_id);
 const isDueTag = i => { const d = i.due_at ? dt(i.due_at) : ''; if(!d) return ''; const late = d < isToday() && i.status !== 'closed';
   return `<span class="tag ${late?'risk':''}" ${late?'':'style="background:var(--line2);color:var(--mut)"'}>截止 ${esc(d)}${late?' · 逾期':''}</span>`; };
 // 责任人下拉：roles 为岗位 key 数组时只列这些岗位的人；末尾附「暂不派单」
-const isUserSel = (sel, roles) => userSel('isAssignee', sel, roles).replace('</select>', '<option value="">暂不派单</option></select>');
+const isUserSel = (sel, roles) => {
+  const us = S.cache.projUsers || [];
+  const fit = roles ? us.filter(u => (u.roles || []).some(r => roles.includes(r))) : [];
+  const selId = sel || (fit[0] && fit[0].id) || '';
+  return '<select id="isAssignee"><option value=""> 暂不派单</option>' + us.map(u => `<option value="${u.id}" ${u.id === selId ? 'selected' : ''}>${esc(u.name)}（${esc(u.position || '')}）</option>`).join('') + '</select>';
+};
 const isNeed = (sel, msg) => { const v = $(sel).value.trim(); if(!v){ toast(msg,'bad'); return null; } return v; };
 
 /* ---------- 列表 ---------- */
 function issueListHtml(d){
   const p = d.project, list = d.issues || [];
-  const canCreate = hasPerm('project.edit') && p.status === 'active';
+  const canCreate = (hasPerm('project.edit') || hasPerm('issue.assign') || hasPerm('issue.handle')) && p.status === 'active';
   return `<div class="card"><h3 style="justify-content:space-between"><span>问题单 · ${list.length}</span>${canCreate?`<button class="sm pri" style="margin-left:auto" onclick="isAskCreate(${p.id})">＋ 提报问题</button>`:''}</h3>
     ${list.map(i => { const btns = isActions(i); return `<div class="tl-item" style="cursor:pointer" onclick="isOpen(${i.id})">
       <div class="th"><span class="tag acc">${esc(i.type)}</span><span class="tag ${isStCls(i.status)}">${IS_STATUS[i.status]||esc(i.status)}</span>${isDueTag(i)}</div>
