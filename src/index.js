@@ -245,6 +245,10 @@ const ROLE_NAME = { owner: "老板", manager: "店长", sales: "销售", admin: 
 const BUILTIN_ROLES = ["owner", "manager", "sales", "admin"];
 /* 首次启动预置的岗位（自定义角色）：总经理沿用店长权限，其余按销售基线，老板可在「角色与权限」里改或删 */
 const DEFAULT_CUSTOM_ROLES = [["gm", "总经理", "manager"], ["scheme", "方案", "sales"], ["detail", "深化", "sales"], ["hw", "后端", "sales"], ["butler", "交付", "sales"], ["finance", "财务", "finance"]];
+// 工作台模板 / 可映射到的流程阶段默认岗位
+const ROLE_TEMPLATES = ["sales", "scheme", "detail", "hw", "butler", "finance", "manager"];
+const STAGE_ROLE_KEYS = ["sales", "scheme", "detail", "hw", "butler", "owner"];
+const DEFAULT_CUSTOM_META = { gm: { template: "manager" }, scheme: { template: "scheme", workflow_role: "scheme" }, detail: { template: "detail", workflow_role: "detail" }, hw: { template: "hw", workflow_role: "hw" }, butler: { template: "butler", workflow_role: "butler" }, finance: { template: "finance" } };
 const canSeeAll = (r) => (r?.perms?.["cust.view_all"] ? 1 : 0);
 // users.role 的 CHECK 约束已移除（2026-12 迁移）：自定义角色直接落真实 role key；历史 r:<role>|<账号> 前缀仍兼容
 
@@ -258,12 +262,12 @@ async function loadRoles(env, fresh) {
   for (const k of BUILTIN_ROLES) m[k] = { key: k, name: ROLE_NAME[k], builtin: 1, perms: normPerms(DEFAULT_PERMS[k], null) };
   let custom = [], firstRun = false;
   try { const raw = (await one(env, "SELECT v FROM settings WHERE k='roles'"))?.v; if (raw == null) firstRun = true; custom = JSON.parse(raw || "[]"); } catch { custom = []; }
-  if (firstRun) custom = DEFAULT_CUSTOM_ROLES.map(([key, name, base]) => ({ key, name, perms: { ...DEFAULT_PERMS[base], ...(ROLE_PRESETS[key] || {}) } }));
+  if (firstRun) custom = DEFAULT_CUSTOM_ROLES.map(([key, name, base]) => ({ key, name, perms: { ...DEFAULT_PERMS[base], ...(ROLE_PRESETS[key] || {}) }, ...(DEFAULT_CUSTOM_META[key] || {}) }));
   for (const r of custom) {
     if (!r || !r.key || m[r.key]) continue;
     // 兼容早期只存 see_all / dele 的角色
     const baseP = { "cust.view_all": r.see_all ? 1 : 0, "cust.del": r.dele ? 1 : 0 };
-    m[r.key] = { key: r.key, name: r.name || r.key, builtin: 0, perms: normPerms(r.perms, baseP) };
+    m[r.key] = { key: r.key, name: r.name || r.key, builtin: 0, perms: normPerms(r.perms, baseP), template: r.template || null, workflow_role: r.workflow_role || null };
   }
   // 内置角色的权限可以被改（存 overrides），但老板/管理员永远全权限
   try {
@@ -274,7 +278,7 @@ async function loadRoles(env, fresh) {
   // 管家负责收尾结案：默认给管家「结案」权限（仍受结案条件约束：验收完成 + 无未关闭问题）
   if (m.butler) m.butler.perms["project.close"] = 1;
   // 财务角色模板：老库（settings.roles 已存在）也自动补上
-  if (!m.finance) { m.finance = { key: "finance", name: "财务", builtin: 0, perms: normPerms(null, DEFAULT_PERMS.finance) }; await saveRoles(env, m); }
+  if (!m.finance) { m.finance = { key: "finance", name: "财务", builtin: 0, perms: normPerms(null, DEFAULT_PERMS.finance), template: "finance" }; await saveRoles(env, m); }
   if (firstRun) await saveRoles(env, m);
   ROLES_CACHE = { at: now, val: m };
   return m;
@@ -283,7 +287,7 @@ const rankOf = (roles, key) => (BUILTIN_ROLES.includes(key) ? (ROLE_RANK[key] ||
 const permCount = (r) => PERM_KEYS.filter(k => r?.perms?.[k]).length;
 async function saveRoles(env, roles) {
   dropRoleCache();
-  const custom = Object.values(roles).filter(r => !r.builtin).map(r => ({ key: r.key, name: r.name, perms: r.perms }));
+  const custom = Object.values(roles).filter(r => !r.builtin).map(r => ({ key: r.key, name: r.name, perms: r.perms, ...(r.template ? { template: r.template } : {}), ...(r.workflow_role ? { workflow_role: r.workflow_role } : {}) }));
   await run(env, "INSERT INTO settings(k,v) VALUES('roles',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", JSON.stringify(custom));
   const ov = {};
   for (const r of Object.values(roles)) if (r.builtin && !PERM_LOCKED.includes(r.key)) ov[r.key] = r.perms;
@@ -468,7 +472,7 @@ async function api(req, env, url) {
     return json({ user: { ...me }, stages: STAGES, channels, brand, pools: POOLS, roles: names,
       workflow: (await projectRoutes({ req, env, url, p: "/workflow", m: "GET", me, can, json, bad })).workflow,
       roles_meta: Object.values(roles).filter(r => r.key !== "admin").map(r => ({ ...r, nperm: permCount(r), locked: PERM_LOCKED.includes(r.key), builtin: BUILTIN_ROLES.includes(r.key) })),
-      perm_def: PERM_DEF, my_perms: me.perms, my_rank: (me.rank != null ? me.rank : rankOf(roles, me.role)), builtin: BUILTIN_ROLES });
+      perm_def: PERM_DEF, my_perms: me.perms, my_rank: (me.rank != null ? me.rank : rankOf(roles, me.role)), my_template: (roles[me.role] && roles[me.role].template) || null, builtin: BUILTIN_ROLES });
   }
 
   if (p === "/me/password" && m === "POST") {
@@ -908,7 +912,7 @@ async function api(req, env, url) {
     const [channels, brand] = await Promise.all([loadChannels(env), brandOf(env)]);
     return json({ user: { ...me }, stages: STAGES, channels, brand, pools: POOLS, roles: names,
       roles_meta: Object.values(roles).filter(r => r.key !== "admin").map(r => ({ ...r, nperm: permCount(r), locked: PERM_LOCKED.includes(r.key), builtin: BUILTIN_ROLES.includes(r.key) })),
-      perm_def: PERM_DEF, my_perms: me.perms, my_rank: (me.rank != null ? me.rank : rankOf(roles, me.role)), builtin: BUILTIN_ROLES, dash });
+      perm_def: PERM_DEF, my_perms: me.perms, my_rank: (me.rank != null ? me.rank : rankOf(roles, me.role)), my_template: (roles[me.role] && roles[me.role].template) || null, builtin: BUILTIN_ROLES, dash });
   }
 
   /* 系统设置：销售目标 / 公海规则 */
@@ -1100,7 +1104,9 @@ async function api(req, env, url) {
     for (const k of PERM_KEYS) {
       if (next[k] && !can(me, k)) return bad(`不能授予自己没有的权限：${PERM_DEF.find(d => d.k === k)?.n || k}`, 403);
     }
-    roles[key] = { key, name, builtin: 0, perms: next };
+    const tpl = ROLE_TEMPLATES.includes(String(b.template || "")) ? String(b.template) : null;
+    const wfr = STAGE_ROLE_KEYS.includes(String(b.workflow_role || "")) ? String(b.workflow_role) : null;
+    roles[key] = { key, name, builtin: 0, perms: next, ...(tpl ? { template: tpl } : {}), ...(wfr ? { workflow_role: wfr } : {}) };
     await saveRoles(env, roles);
     await audit(env, me, "role", 0, "create", "", name, "");
     return json({ ok: true, key });
@@ -1120,6 +1126,10 @@ async function api(req, env, url) {
         if (name.length > 8) return bad("角色名称最多 8 个字");
         if (Object.values(roles).some(r => r.key !== key && r.name === name)) return bad("同名角色已存在");
         roles[key].name = name;
+      }
+      if (!roles[key].builtin) {
+        if (b.template !== undefined) { const t = String(b.template || ""); roles[key].template = ROLE_TEMPLATES.includes(t) ? t : null; }
+        if (b.workflow_role !== undefined) { const w = String(b.workflow_role || ""); roles[key].workflow_role = STAGE_ROLE_KEYS.includes(w) ? w : null; }
       }
       if (b.perms) {
         // 前端传的是勾选的权限数组（[key,...]），也兼容 {key:1} 对象；数组按「勾了=1、没勾=0」处理

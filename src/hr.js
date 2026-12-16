@@ -32,10 +32,12 @@ export async function hrRoutes(ctx) {
     const allRoles = (await q(DB, "SELECT user_id,role_key FROM user_roles").all()).results || [];
     const byUser = {};
     for (const r of allRoles) (byUser[r.user_id] = byUser[r.user_id] || []).push(r.role_key);
+    const rolesMap = await loadRoles(env);
     const POS_ROLE = { "老板": "owner", "店长": "manager", "销售": "sales", "方案": "scheme", "深化": "detail", "后端": "hw", "交付": "butler", "管家": "butler", "总经理": "gm", "系统管理员": "admin", "财务": "finance" };
     return json({ rows: rows.map(r => {
       const keys = new Set([...(byUser[r.id] || []), r.role].filter(Boolean));
       for (const s of String(r.position || "").split(/[,，、\s]+/)) if (POS_ROLE[s]) keys.add(POS_ROLE[s]);
+      for (const rk of [...keys]) { const rr = rolesMap[rk]; if (rr && rr.workflow_role) keys.add(rr.workflow_role); }
       return { id: r.id, name: r.name, role: r.role || "", roles: [...keys], employee_no: r.employee_no, position: r.position || "", department: r.department || "" };
     }) });
   }

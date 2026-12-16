@@ -1166,26 +1166,34 @@ async function saveSettings(){
   })}); S.channels = ch; toast('规则已保存', 'ok'); S.dash = null; viewAdmin($('#view')); }
   catch(e){ toast(e.message, 'bad'); }
 }
+const ROLE_TPL_OPTS = [['','默认(按角色标识)'],['sales','销售工作台'],['scheme','方案工作台'],['detail','深化工作台'],['hw','后端工作台'],['butler','交付工作台'],['finance','财务工作台'],['manager','店长/管理台']];
+const ROLE_STG_OPTS = [['','不指定'],['sales','销售（待交接）'],['scheme','方案（方案阶段）'],['detail','深化（深化/图纸/下单）'],['hw','后端（待到货/已到货）'],['butler','交付（安装/验收）'],['owner','老板（结案）']];
+const roleOptHtml = (opts, cur) => opts.map(([v,t])=>'<option value="'+v+'" '+(v===(cur||'')?'selected':'')+'>'+esc(t)+'</option>').join('');
 function askAddRole(){
-  openModal(`<div class="mhead"><h3>新增角色</h3></div>
-  <label>角色名称 *</label><input id="nrName" placeholder="如 交付交付">
+  openModal(`<div class="mhead"><h3>新建角色</h3></div>
+  <label>角色名称 *</label><input id="nrName" placeholder="如 项目经理">
   <label>英文标识 *</label><input id="nrKey" placeholder="如 butler" autocapitalize="none">
-  <p class="hint" style="margin-top:8px">创建后可以逐项分配权限。</p>
+  <label style="margin-top:8px">工作台模板（首页待办按哪个岗位的模板显示）</label><select id="nrTpl">${roleOptHtml(ROLE_TPL_OPTS,'')}</select>
+  <label>流程阶段默认岗位（可作为哪个流程阶段的默认匹配岗位）</label><select id="nrStg">${roleOptHtml(ROLE_STG_OPTS,'')}</select>
+  <p class="hint" style="margin-top:8px">创建后去「分配权限」勾选该角色能用的功能。</p>
   <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="addRoleGo()">创建</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
 }
 async function addRoleGo(){
   const name = ($('#nrName').value||'').trim(), key = ($('#nrKey').value||'').trim().toLowerCase();
   if(!name||!key){ toast('名称和标识都要填', 'bad'); return; }
-  try{ await api('/roles', {method:'POST', body:JSON.stringify({name, key})});
+  try{ await api('/roles', {method:'POST', body:JSON.stringify({name, key, template:$('#nrTpl').value||'', workflow_role:$('#nrStg').value||''})});
     toast('已创建', 'ok'); closeModal(); await refreshMeta(); viewAdmin($('#view'));
   }catch(e){ toast(e.message, 'bad'); }
 }
 async function askPermRole(key){
-  let cur = [];
-  try{ const r = await api('/roles/'+key); cur = Object.keys(r.perms||{}).filter(k=>(r.perms||{})[k]); }catch(e){}
+  let cur = [], r0 = null;
+  try{ const r = await api('/roles/'+key); cur = Object.keys(r.perms||{}).filter(k=>(r.perms||{})[k]); r0 = r.role; }catch(e){}
   const groups = {};
   (S.permDef||[]).forEach(p=>{ (groups[p.group||'其他'] = groups[p.group||'其他']||[]).push(p); });
+  const isCustom = r0 && !r0.builtin;
   openModal(`<div class="mhead"><h3>分配权限 · ${esc(S.roles[key]||key)}</h3></div>
+  ${isCustom?`<div class="row"><div><label>工作台模板</label><select id="prTpl">${roleOptHtml(ROLE_TPL_OPTS, r0.template||'')}</select></div>
+  <div><label>流程阶段默认岗位</label><select id="prStg">${roleOptHtml(ROLE_STG_OPTS, r0.workflow_role||'')}</select></div></div>`:''}
   <div class="perms">${Object.entries(groups).map(([g,ps])=>`<div class="pg"><div class="pgt">${esc(g)}</div>
     ${ps.map(p=>`<label class="pn"><input type="checkbox" value="${p.key}" ${cur.includes(p.key)?'checked':''}>
       <span><b>${esc(p.name)}</b>${p.desc?`<i>${esc(p.desc)}</i>`:''}</span></label>`).join('')}</div>`).join('')}</div>
@@ -1193,7 +1201,10 @@ async function askPermRole(key){
 }
 async function savePerms(key){
   const perms = [...document.querySelectorAll('.perms input:checked')].map(x=>x.value);
-  try{ await api('/roles/'+key, {method:'PATCH', body:JSON.stringify({perms})});
+  const body = { perms };
+  if($('#prTpl')) body.template = $('#prTpl').value;
+  if($('#prStg')) body.workflow_role = $('#prStg').value;
+  try{ await api('/roles/'+key, {method:'PATCH', body:JSON.stringify(body)});
     toast('权限已保存', 'ok'); closeModal(); await refreshMeta(); viewAdmin($('#view'));
   }catch(e){ toast(e.message, 'bad'); }
 }
@@ -1209,6 +1220,7 @@ async function refreshMeta(){
       locked:!!r.locked, nperm:Object.keys(r.perms||{}).filter(k=>(r.perms||{})[k]).length}));
     S.permDef = (me.perm_def||[]).map(p=>({key:p.k, name:p.n, group:p.g, desc:p.d||''}));
     S.perms = Object.keys(me.my_perms||{}).filter(k=>(me.my_perms||{})[k]);
+    S.template = me.my_template || null;
     S.myrank = me.my_rank||S.myrank;
   }catch(e){}
 }
@@ -1865,7 +1877,8 @@ const HOME_RECIPE = {
 async function renderWorkbench(){
   let w; try{ w=await api('/workbench'); }catch(e){ return ''; }
   const role = S.me.role || 'sales';
-  const rec = HOME_RECIPE[role] || HOME_RECIPE.sales;
+  const recipeKey = S.template || role;
+  const rec = HOME_RECIPE[recipeKey] || HOME_RECIPE.sales;
   const projRows = rec.projKw ? (w.projects||[]).filter(p=> rec.projKw.some(kw=>String(p.stage||'').includes(kw))) : (w.projects||[]);
   const sec=(title,color,rows,fn)=> rows&&rows.length
     ? `<div class="todo"><h4><i style="background:${color}"></i>${title}<b>${rows.length}</b></h4>${rows.slice(0,6).map(fn).join('')}</div>` : '';
