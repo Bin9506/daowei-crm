@@ -1058,11 +1058,11 @@ function askAddUser(){
   <div class="row"><div><label>登录账号 *</label><input id="auName" autocapitalize="none" placeholder="拼音，如 zhaoliu"></div>
     <div><label>姓名 *</label><input id="auReal" placeholder="赵六"></div>
     <div><label>角色</label><select id="auRole">${roleOptions()}</select></div></div>
-  <label>初始密码（至少 6 位，可自己改；员工首次登录后须改密）</label><div style="display:flex;gap:8px"><input id="auPw" value="${genPw()}" style="flex:1"><button class="sm" onclick="regenPw()">随机</button><button class="sm" onclick="copyPw()">复制</button></div>
-  <p class="hint" style="margin-top:8px">账号密码请当面告知员工，首次登录后让他自己改。</p>
+  <label>初始密码（默认 123456，可改）</label><div style="display:flex;gap:8px"><input id="auPw" value="${genPw()}" style="flex:1"><button class="sm" onclick="regenPw()">随机</button><button class="sm" onclick="copyPw()">复制</button></div>
+  <p class="hint" style="margin-top:8px">账号密码请当面告知员工。</p>
   <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="addUserGo()">创建</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
 }
-function genPw(){ const c='abcdefghjkmnpqrstuvwxyz23456789'; return Array.from({length:8},()=>c[Math.floor(Math.random()*c.length)]).join(''); }
+function genPw(){ return '123456'; }
 function regenPw(){ const el=$('#auPw'); if(el) el.value=genPw(); }
 function copyPw(){ const v=$('#auPw').value; (navigator.clipboard?navigator.clipboard.writeText(v):Promise.reject()).then(()=>toast('口令已复制','ok')).catch(()=>{ $('#auPw').select(); toast('请长按选中后复制','warn'); }); }
 /* 可分配的角色：排除老板/管理员(锁定)，且只列出权限低于自己的（后端同规则，防止越权建号） */
@@ -1094,14 +1094,14 @@ async function editUserGo(id){
   }catch(e){ toast(e.message, 'bad'); }
 }
 function askResetPw(id, username){
-  openModal(`<div class="mhead"><h3>重置 ${esc(username)} 的密码</h3></div>
+  openModal(`<div class="mhead"><h3>修改 ${esc(username)} 的密码</h3></div>
   <label>新密码</label><input id="rpPw" value="${genPw()}">
-  <p class="hint" style="margin-top:8px">重置后员工下次登录要改密码。</p>
-  <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="resetPwGo(${id})">确认重置</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
+  <p class="hint" style="margin-top:8px">保存后立即生效。</p>
+  <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="resetPwGo(${id})">确认修改</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
 }
 async function resetPwGo(id){
   try{ await api('/users/'+id+'/password', {method:'POST', body:JSON.stringify({password:$('#rpPw').value})});
-    toast('密码已重置', 'ok'); closeModal();
+    toast('密码已修改', 'ok'); closeModal();
   }catch(e){ toast(e.message, 'bad'); }
 }
 function userOpts(exclude){
@@ -1919,7 +1919,7 @@ async function empAccount(id){
   const roles = S.rolesMeta||[]; const cur = new Set(e.roles||[]);
   openModal(`<div class="mhead"><h3>${e.has_account?'账号与角色':'开通账号'} · ${esc(e.name)}</h3></div>
     ${e.has_account?'':`<label>登录账号 *</label><input id="eaUser" placeholder="拼音，如 zhaoliu" autocapitalize="none">`}
-    <label>${e.has_account?'重置密码（留空不改）':'初始密码 *'}</label><input id="eaPw" placeholder="至少 6 位">
+    <label>${e.has_account?'修改密码（留空不改）':'初始密码 *'}</label><input id="eaPw" placeholder="至少 6 位" value="${e.has_account?'':'123456'}">
     <label style="margin-top:10px">系统角色（可多选）</label>
     <div style="display:flex;gap:8px;flex-wrap:wrap">${roles.map(r=>`<label class="tag" style="cursor:pointer"><input type="checkbox" class="eaRole" value="${r.key}" ${cur.has(r.key)?'checked':''} style="width:auto;margin-right:4px">${esc(r.name)}</label>`).join('')}</div>
     <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="empAccountSave(${id})">保存</button><button class="ghost" onclick="closeModal()">取消</button></div>`);

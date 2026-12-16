@@ -1179,7 +1179,7 @@ async function api(req, env, url) {
     if (await one(env, "SELECT 1 FROM users WHERE username=?", dbName)) return bad("该登录账号已存在");
     let newId = 0;
     try {
-      const r = await run(env, "INSERT INTO users(username,name,role,pass_hash,salt,must_change,active,created_at) VALUES(?,?,?,?,?,1,1,?)",
+      const r = await run(env, "INSERT INTO users(username,name,role,pass_hash,salt,must_change,active,created_at) VALUES(?,?,?,?,?,0,1,?)",
         dbName, String(b.name).trim(), dbRole, await hashPw(b.password, salt), salt, nowCN());
       newId = Number(r?.meta?.last_row_id || 0);
     } catch (e) {
@@ -1212,7 +1212,7 @@ async function api(req, env, url) {
     const npw = String(b.password || "");
     if (npw.length < 6) return bad("密码至少 6 位");
     const salt = newSalt();
-    await run(env, "UPDATE users SET salt=?,pass_hash=?,must_change=1 WHERE id=?", salt, await hashPw(npw, salt), id);
+    await run(env, "UPDATE users SET salt=?,pass_hash=?,must_change=0 WHERE id=?", salt, await hashPw(npw, salt), id);
     await run(env, "DELETE FROM sessions WHERE user_id=?", id);
     await audit(env, me, "user", id, "reset_pw", u.name, "", "重置密码");
     return json({ ok: true });

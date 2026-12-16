@@ -168,10 +168,10 @@ export async function hrRoutes(ctx) {
     if (!hasAccount) {
       const un = String(b.username || "").trim();
       const salt = newSalt();
-      sets.push("username=?", "salt=?", "pass_hash=?", "must_change=?"); args.push(un, salt, await hashPw(String(b.password), salt), 1);
+      sets.push("username=?", "salt=?", "pass_hash=?", "must_change=?"); args.push(un, salt, await hashPw(String(b.password), salt), 0);
     } else if (b.password) {
       const salt = newSalt();
-      sets.push("salt=?", "pass_hash=?", "must_change=?"); args.push(salt, await hashPw(String(b.password), salt), 1);
+      sets.push("salt=?", "pass_hash=?", "must_change=?"); args.push(salt, await hashPw(String(b.password), salt), 0);
     }
     if (!sets.length && !roleKeys) return bad("没有要修改的内容");
     const stmts = [];
