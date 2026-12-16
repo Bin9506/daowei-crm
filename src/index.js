@@ -737,18 +737,18 @@ async function api(req, env, url) {
       FROM customers c LEFT JOIN users u ON u.id=c.owner_id${Wc.w} AND (u.username IS NULL OR u.username<>'admin') GROUP BY c.owner_id ORDER BY deal DESC`, ...W.a));
     qs1.push(B(`SELECT substr(created_at,1,7) ym,COUNT(*) n,
       SUM(CASE WHEN max_rank>=2 THEN 1 ELSE 0 END) r2, SUM(CASE WHEN max_rank>=3 THEN 1 ELSE 0 END) r3,
-      SUM(CASE WHEN max_rank>=4 THEN 1 ELSE 0 END) r4, SUM(CASE WHEN max_rank>=6 THEN 1 ELSE 0 END) r6
+      SUM(CASE WHEN max_rank>=4 THEN 1 ELSE 0 END) r4, SUM(CASE WHEN stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) r6
       FROM customers${W.w} AND pool!='无效' GROUP BY ym ORDER BY ym`, ...W.a));
     // 渠道转化：每个渠道 录入数 / 到报价 / 到定金 / 成交 / 成交额 / 转化率
     qs1.push(B(`SELECT COALESCE(NULLIF(channel,''),'未填') ch,COUNT(*) n,
       SUM(CASE WHEN max_rank>=3 THEN 1 ELSE 0 END) quote, SUM(CASE WHEN max_rank>=4 THEN 1 ELSE 0 END) dep,
-      SUM(CASE WHEN max_rank>=6 THEN 1 ELSE 0 END) win, COALESCE(SUM(deal_amount),0) deal
+      SUM(CASE WHEN stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win, COALESCE(SUM(deal_amount),0) deal
       FROM customers${W.w} AND pool!='无效' GROUP BY ch ORDER BY n DESC`, ...W.a));
     // 个人转化率：每人 录入/到报价/到定金/到成交/成交额（不含无效 + 含无效，各算一版转化率）
     qs1.push(B(`SELECT c.owner_id,u.name,COUNT(c.id) n,
       SUM(CASE WHEN c.stage!='新增客户' THEN 1 ELSE 0 END) touch,
       SUM(CASE WHEN c.max_rank>=3 THEN 1 ELSE 0 END) quote, SUM(CASE WHEN c.max_rank>=4 THEN 1 ELSE 0 END) dep,
-      SUM(CASE WHEN c.max_rank>=6 THEN 1 ELSE 0 END) win, COALESCE(SUM(c.deal_amount),0) deal,
+      SUM(CASE WHEN c.stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win, COALESCE(SUM(c.deal_amount),0) deal,
       SUM(CASE WHEN c.pool='无效' THEN 1 ELSE 0 END) void
       FROM customers c LEFT JOIN users u ON u.id=c.owner_id${Wc.w} AND (u.username IS NULL OR u.username<>'admin') GROUP BY c.owner_id ORDER BY win DESC, n DESC`, ...W.a));
     // 交付侧：每人负责客户的已收款 / 未收尾款 / 进场次数
@@ -759,15 +759,18 @@ async function api(req, env, url) {
     // 时间趋势（按天或按月，看区间长度）
     const days = from && to ? Math.round((new Date(to) - new Date(from)) / 86400e3) + 1 : 365;
     const g = days <= 62 ? "substr(created_at,1,10)" : "substr(created_at,1,7)";
-    qs1.push(B(`SELECT ${g} k,COUNT(*) n,SUM(CASE WHEN max_rank>=6 THEN 1 ELSE 0 END) win FROM customers${W.w} GROUP BY k ORDER BY k`, ...W.a));
-    if (P) qs1.push(B(`SELECT COALESCE(SUM(deal_amount),0) deal,COUNT(*) n,SUM(CASE WHEN max_rank>=6 THEN 1 ELSE 0 END) win FROM customers${P.w}`, ...P.a));
+    qs1.push(B(`SELECT ${g} k,COUNT(*) n,SUM(CASE WHEN stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win FROM customers${W.w} GROUP BY k ORDER BY k`, ...W.a));
+    if (P) qs1.push(B(`SELECT COALESCE(SUM(deal_amount),0) deal,COUNT(*) n,SUM(CASE WHEN stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win FROM customers${P.w}`, ...P.a));
     else qs1.push(B("SELECT 0 deal,0 n"));
-    if (Y) qs1.push(B(`SELECT COALESCE(SUM(deal_amount),0) deal,COUNT(*) n,SUM(CASE WHEN max_rank>=6 THEN 1 ELSE 0 END) win FROM customers${Y.w}`, ...Y.a));
+    if (Y) qs1.push(B(`SELECT COALESCE(SUM(deal_amount),0) deal,COUNT(*) n,SUM(CASE WHEN stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win FROM customers${Y.w}`, ...Y.a));
     else qs1.push(B("SELECT 0 deal,0 n"));
 
     const rs = await env.DB.batch(qs1);
     const R = i => rs[i].results || [];
-    const funnel = STAGES.map(x => ({ stage: x, n: (R(0).find(y => y.stage === x) || { n: 0 }).n }));
+    // 漏斗：raw = 当前所在各阶段人数；funnel = 累计到达（含之后阶段），保证逐段不增、转化率 ≤100%
+    const funnelRaw = STAGES.map(x => ({ stage: x, n: (R(0).find(y => y.stage === x) || { n: 0 }).n }));
+    const funnel = [];
+    { let acc = 0; for (let i = STAGES.length - 1; i >= 0; i--) { acc += funnelRaw[i].n; funnel[i] = { stage: STAGES[i], n: acc }; } }
     const pools = POOLS.map(x => ({ pool: x, n: (R(1).find(y => y.pool === x) || { n: 0 }).n }));
     const amt = R(2)[0] || { quote: 0, deal: 0, paid: 0, n: 0 };
     const warnDays = Number((await one(env, "SELECT v FROM settings WHERE k='pool_days_warn'"))?.v || 6);
@@ -791,13 +794,14 @@ async function api(req, env, url) {
     });
     const prevAmt = R(10)[0] || { deal: 0, n: 0, win: 0 };
     const yoyAmt = R(11)[0] || { deal: 0, n: 0, win: 0 };
-    // 总转化率：录入 → 抵达各段 → 成交 / 定金
+    // 总转化率：录入 → 抵达各段 → 成交 / 定金（漏斗已累计，直接取累计值）
     const fn = k => (funnel.find(x => x.stage === k) || { n: 0 }).n;
-    const totN = funnel.reduce((a, b) => a + b.n, 0);
-    const totWin = fn("成交客户") + fn("方案下单") + fn("落地交付安装") + fn("已结案");
-    const totDep = fn("定金客户") + fn("方案深化") + totWin;
-    const totQuote = fn("方案报价") + totDep;
-    const totTouch = totN - fn("新增客户");
+    const fnRaw = k => (funnelRaw.find(x => x.stage === k) || { n: 0 }).n;
+    const totN = funnelRaw.reduce((a, b) => a + b.n, 0);
+    const totWin = fn("成交客户");
+    const totDep = fn("定金客户");
+    const totQuote = fn("方案报价");
+    const totTouch = totN - fnRaw("新增客户");
     const conv = { n: totN, valid: totN - (pools.find(x => x.pool === "无效") || { n: 0 }).n,
       touch: totTouch, quote: totQuote, dep: totDep, win: totWin,
       touchRate: pct(totTouch, totN), quoteRate: pct(totQuote, totN), depRate: pct(totDep, totN),
@@ -817,7 +821,7 @@ async function api(req, env, url) {
     const B = (sql, ...x) => env.DB.prepare(sql).bind(...a, ...x);
     const COLS = "c.id,c.name,c.phone,c.stage,c.pool,c.community,c.next_follow_at,c.deal_amount,c.paid_amount,u.name owner_name";
     const qs = [
-      B(`SELECT ${COLS} FROM customers c LEFT JOIN users u ON u.id=c.owner_id${w} AND c.pool='正常' AND substr(c.next_follow_at,1,10)<=? ORDER BY c.next_follow_at LIMIT 30`, today),
+      B(`SELECT ${COLS} FROM customers c LEFT JOIN users u ON u.id=c.owner_id${w} AND c.pool='正常' AND substr(c.next_follow_at,1,10)=? ORDER BY c.next_follow_at LIMIT 30`, today),
       B(`SELECT ${COLS} FROM customers c LEFT JOIN users u ON u.id=c.owner_id${w} AND c.pool='正常' AND substr(c.next_follow_at,1,10)<? ORDER BY c.next_follow_at LIMIT 30`, today),
       B(`SELECT ${COLS},c.quote_amount,c.updated_at FROM customers c LEFT JOIN users u ON u.id=c.owner_id${w} AND c.pool='正常' AND c.stage=? AND c.updated_at<=? ORDER BY c.updated_at LIMIT 30`, "方案报价", dayCN(7) + "T00:00:00+08:00"),
       B(`SELECT ${COLS} FROM customers c LEFT JOIN users u ON u.id=c.owner_id${w} AND c.deal_amount>c.paid_amount+0.5 ORDER BY (c.deal_amount-c.paid_amount) DESC LIMIT 30`),
@@ -830,7 +834,7 @@ async function api(req, env, url) {
       B(`SELECT c.stage, COUNT(*) n FROM customers c${w} GROUP BY c.stage`),
       B(`SELECT c.pool, COUNT(*) n FROM customers c${w} GROUP BY c.pool`),
       B(`SELECT substr(f.at,1,10) d, COUNT(*) n FROM followups f JOIN customers c ON c.id=f.customer_id${w} AND f.at>=? GROUP BY d`, dayCN(13)),
-      B(`SELECT COUNT(*) n, COALESCE(SUM(CASE WHEN c.max_rank>=6 THEN 1 ELSE 0 END),0) win,
+      B(`SELECT COUNT(*) n, COALESCE(SUM(CASE WHEN c.stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END),0) win,
           COALESCE(SUM(CASE WHEN c.stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN c.deal_amount ELSE 0 END),0) deal
          FROM customers c${w} AND c.created_at>=?`, ym + "-01"),
       B(`SELECT COALESCE(SUM(c.deal_amount),0) deal, COALESCE(SUM(c.paid_amount),0) paid FROM customers c${w} AND c.deal_amount>0`),

@@ -39,7 +39,7 @@ async function viewHome(v){
   const mine = d.mine || 0, goal = d.goal || 0;
   const isBoss = ['owner','admin'].includes(S.me.role) || hasPerm('cust.view_all');
   // 看全店的角色才显示客户大图表；岗位员工（销售/方案/深化/后端/管家等）只看自己的待办
-  const showCharts = isBoss;
+  const showCharts = isBoss && S.cache.chartsOpen === true;
 
   const od = d.overdue || [], td = d.todoDue || [];
   const STG = S.stages || [];
@@ -130,12 +130,12 @@ async function viewHome(v){
     const c = od[0];
     nx = `<div class="next"><div class="nt"><b>先把 ${od.length} 个逾期的客户跟掉</b>
       <span>拖得最久的是 ${esc(c.name)}（原定 ${esc(dt(c.next_follow_at).slice(5))} 跟进）。再不理，系统会自动把他放进蓄水池。</span></div>
-      <button class="pri sm" onclick="openCust(${c.id})">跟进 ${esc(c.name)}</button></div>`;
+      <button class="pri sm" onclick="openCust(${c.id},'follow')">跟进 ${esc(c.name)}</button></div>`;
   } else if(td.length){
     const c = td[0];
     nx = `<div class="next"><div class="nt"><b>今天还有 ${td.length} 位客户要跟进</b>
       <span>第一位：${esc(c.name)} · ${esc(c.stage)} · ${esc(c.owner_name||'未分配')}</span></div>
-      <button class="pri sm" onclick="openCust(${c.id})">开始跟进</button></div>`;
+      <button class="pri sm" onclick="openCust(${c.id},'follow')">开始跟进</button></div>`;
   } else {
     nx = `<div class="next"><div class="nt"><b>今天的跟进都做完了</b>
       <span>可以去蓄水池看看有没有值得认领的老客户，或者翻一翻「报价超 7 天未签」。</span></div>
@@ -157,7 +157,7 @@ async function viewHome(v){
   </div>
 
   <div class="card hm-ov">
-    <h3>本月概况 <span class="hint" style="font-weight:400">${esc((today||'').slice(0,7))} · ${isBoss?'全店':'我的客户'}</span></h3>
+    <h3>客户概况 <span class="hint" style="font-weight:400">当前阶段状态 · ${isBoss?'全店':'我的客户'}（不限时间）</span></h3>
     <div class="hm-ovg">
       <div class="donut hm-goal">${ring(goalPct, goal?'#2f6bff':'#c9cdd4', goalPct+'%', '目标达成')}
         <div class="ds">${goal ? `已成交 <em>¥${money(myDeal)}</em><br>目标 ¥${money(goal)}${goalPct>=100?' · 已达成 🎉':''}` : '还没设目标，去 管理 → 系统设置 填'}</div></div>
@@ -179,10 +179,10 @@ async function viewHome(v){
 
   <div class="todo-grid" style="margin-top:14px">
     <div class="todo"><h4><i style="background:#2f6bff"></i>今日待跟进<b>${td.length}</b></h4>
-      ${todoList(td, c=>`<div class="ti" onclick="openCust(${c.id})"><b>${esc(c.name)}</b>
+      ${todoList(td, c=>`<div class="ti" onclick="openCust(${c.id},'follow')"><b>${esc(c.name)}</b>
         <span>${esc(c.stage)} · ${esc(c.owner_name||'未分配')}</span></div>`, GO_LIST_FOLLOW)}</div>
     <div class="todo"><h4><i style="background:#dc3227"></i>逾期未跟进<b>${od.length}</b></h4>
-      ${todoList(od, c=>`<div class="ti" onclick="openCust(${c.id})"><b>${esc(c.name)}</b>
+      ${todoList(od, c=>`<div class="ti" onclick="openCust(${c.id},'follow')"><b>${esc(c.name)}</b>
         <span><em>${esc(dt(c.next_follow_at).slice(5))}</em> 该跟了</span></div>`, GO_LIST_FOLLOW)}</div>
     <div class="todo"><h4><i style="background:#d97706"></i>报价超 7 天未签<b>${d.staleQuote.length}</b></h4>
       ${todoList(d.staleQuote, c=>`<div class="ti" onclick="openCust(${c.id})"><b>${esc(c.name)}</b>
@@ -192,6 +192,7 @@ async function viewHome(v){
         <span>还差 <em>¥${money(c.deal_amount-c.paid_amount)}</em></span></div>`, GO_LIST_FOLLOW)}</div>
   </div>
 
+  ${isBoss ? `<div style="margin-top:12px;display:flex;justify-content:flex-end"><button class="sm ghost" onclick="S.cache.chartsOpen=S.cache.chartsOpen!==true;viewHome(\$('#view'))">${S.cache.chartsOpen?'收起数据图表':'展开数据图表'}</button></div>` : ''}
   ${showCharts ? `<div class="two" style="margin-top:12px">
     <div class="card"><h3>客户阶段分布 <span class="hint" style="font-weight:400">共 ${totalC} 户 · 从新增到结案</span></h3>
       <div class="sbar">${sbar}</div>
@@ -405,6 +406,7 @@ async function viewStats(v){
 
   $('#statBody').innerHTML = `
   <div class="rangebar" style="margin:0 0 12px">统计区间：<b>${esc(s.range.label)}</b>${s.range.from?` <span class="hint">${s.range.from} ~ ${s.range.to}</span>`:' <span class="hint">不限时间</span>'}
+    <span class="hint">· 口径：按客户录入日期统计；成交＝当前阶段为成交及之后</span>
     <span class="hint">· 上一周期成交 ¥${money(s.prev.deal)}／${s.prev.n} 户 · 去年同期 ¥${money(s.yoy.deal)}／${s.yoy.n} 户</span></div>
 
   <div class="kpis">
@@ -457,7 +459,7 @@ async function viewStats(v){
       <div class="pb"><div style="width:${Math.max(2,Math.round((p.deal||0)/maxDeal*100))}%;background:${i===0?'#0c9d3f':'#2f6bff'}"></div></div>
       <span class="pv">¥${money(p.deal)}</span><span class="pc">${p.win} 单</span></div>`).join(''):emptyBox('没有数据')}</div>
 
-    <div class="card"><h3>九段漏斗 <span class="hint" style="font-weight:400">当前所在段 · 括号内是本步转化</span></h3>
+    <div class="card"><h3>九段漏斗 <span class="hint" style="font-weight:400">累计到达该阶段及以上的人数 · 括号内是相对上一步的转化</span></h3>
     ${s.stages.map((st,i)=>{const n=(s.funnel.find(x=>x.stage===st)||{}).n||0;
       const pv=i?((s.funnel.find(x=>x.stage===s.stages[i-1])||{}).n||0):0;
       return funnelRow(st, n, pv, stageHex(st));}).join('')}</div>
@@ -590,9 +592,10 @@ ${isAdminAcc ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;
     <button class="sm pri" onclick="dlBackup()">下载最新备份</button>
     <button class="sm ghost" onclick="doBackup()">立即备份一份</button>
     <span class="hint" id="bkInfo"></span>
-</div>` : ''}
-  ${isAdminAcc ? `<div class="danger-zone"><div><b>清空全部数据</b><span>交店前把演示/模拟数据清干净。账号、店名和规则保留；客户、跟进、收款全部进回收站，30 天内可整批恢复；旧备份一并清掉。</span></div>
-    <button class="sm danger" onclick="askWipe()">清空全部数据</button></div>` : ''}</div>` : '';
+</div>` : ''}</div>` : '';
+  const dangerCard = isAdminAcc ? `<div class="card" style="border-color:#f3c6c2"><h3 style="color:var(--bad)">危险操作 <span class="hint" style="font-weight:400">仅系统管理员</span></h3>
+    <div class="danger-zone"><div><b>清空全部数据</b><span>交店前把演示/模拟数据清干净。账号、店名和规则保留；客户、跟进、收款、交付项目全部进回收站，30 天内可整批恢复；旧备份一并清掉。</span></div>
+    <button class="sm danger" onclick="askWipe()">清空全部数据</button></div></div>` : '';
 
   const trashRows = (tr.rows || []).map(r => `<tr>
     <td class="t" data-l="客户"><b>${esc(r.name)}</b><span class="sub">${esc(r.community || '')}${r.code ? ' · ' + esc(r.code) : ''}</span></td>
@@ -620,22 +623,36 @@ ${isAdminAcc ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;
   <button class="sm ghost" onclick="admLogClear()">清空筛选</button><button class="sm ghost" onclick="dlAudit()">导出 CSV</button></div>
   <div class="logwrap" id="logBox" style="margin-top:10px">${logRowsHtml(a.rows || [])}</div></div>` : '';
 
+  const ADM_TABS = [
+    ['shop', '门店设置', brandCard],
+    ['people', '人员与权限', people + roleCard],
+    ['rules', '业务规则', rulesCard],
+    ['data', '数据与备份', dataCard + trashCard + dangerCard],
+    ['log', '操作日志', logCard],
+  ].filter(([, , html]) => html);
+  if (!ADM_TABS.some(([k]) => k === S.cache.adminTab)) S.cache.adminTab = ADM_TABS.length ? ADM_TABS[0][0] : '';
+  const activeTab = S.cache.adminTab;
+  const tabsHtml = ADM_TABS.length > 1
+    ? `<div class="ctabs" style="margin:0 0 12px;flex-wrap:wrap">${ADM_TABS.map(([k, n]) => `<button class="${activeTab === k ? 'on' : ''}" onclick="S.cache.adminTab='${k}';viewAdmin($('#view'))">${n}</button>`).join('')}</div>`
+    : '';
+  const activeHtml = (ADM_TABS.find(([k]) => k === activeTab) || [,'', ''])[2] || '';
   v.innerHTML = phead('管理', null, `<button class="sm ghost" onclick="doLogout()">退出登录</button>`)
-    + brandCard + people + roleCard + rulesCard + dataCard + trashCard + logCard;
+    + tabsHtml + activeHtml;
   const g = $('#setGoal');
   if (g) {
     const ym = new Date().toISOString().slice(0, 7);
     g.value = st['goal:' + ym] || ''; $('#setWarn').value = st.pool_days_warn || 6; $('#setRec').value = st.pool_days_reclaim || 14;
     if ($('#setCap')) $('#setCap').value = st.claim_max || 0;
   }
-  if (canUser) loadBk();
+  if (canUser && activeTab === 'data') loadBk();
 }
 
-async function openCust(id){
+async function openCust(id, tab){
   openModal('<p class="hint" style="padding:6px 2px">加载中…</p>');
   let c;
   try{ c = (await api('/customers/'+id)).customer; }catch(e){ $('#modal').innerHTML=`<div class="err">${esc(e.message)}</div>`; return; }
   S.cache.cust = c;
+  if(tab) S.cache.custTab = tab;
   const keep = S.cache.custTab && S.cache.custTab !== 'new' ? S.cache.custTab : 'overview';
   await custTab(keep);
 }
@@ -830,11 +847,15 @@ async function createCust(){
 async function addFollow(id){
   const content = ($('#fContent').value||'').trim();
   if(!content){ toast('跟进内容必填', 'bad'); return; }
+  const next = $('#fNext').value || '';
   try{
     await api('/customers/'+id+'/followups', {method:'POST', body:JSON.stringify({
-      method: $('#fMethod').value, content, next_follow_at: $('#fNext').value||null, next_action: ($('#fAct').value||'').trim()
+      method: $('#fMethod').value, content, next_follow_at: next||null, next_action: ($('#fAct').value||'').trim()
     })});
-    toast('已记录', 'ok'); S.dash = null; await openCust(id); custTab('follow');
+    toast(next ? `已记录，下次跟进 ${next}` : '已记录（未设下次跟进）', 'ok');
+    S.dash = null;
+    await openCust(id, 'follow');
+    if(S.tab==='home') viewHome($('#view')); // 刷新待办数/逾期数
   }catch(e){ toast(e.message, 'bad'); }
 }
 async function addQuote(id){
@@ -1363,13 +1384,13 @@ function bellGroups(){
   const d = S.dash || {};
   const od = d.overdue || [], td = d.todoDue || [], sq = d.staleQuote || [], rc = d.receivable || [];
   const g = [];
-  if (od.length) g.push({ t: '逾期未跟进', c: 'var(--bad)', items: od.map(x => ({ id: x.id, name: x.name,
+  if (od.length) g.push({ t: '逾期未跟进', c: 'var(--bad)', tab: 'follow', items: od.map(x => ({ id: x.id, name: x.name,
     sub: `原定 ${dt(x.next_follow_at)} 跟进 · ${x.stage || ''}${x.owner_name ? ' · ' + x.owner_name : ''}` })) });
-  if (td.length) g.push({ t: '今天要跟进', c: 'var(--acc)', items: td.map(x => ({ id: x.id, name: x.name,
+  if (td.length) g.push({ t: '今天要跟进', c: 'var(--acc)', tab: 'follow', items: td.map(x => ({ id: x.id, name: x.name,
     sub: `${x.stage || ''}${x.owner_name ? ' · ' + x.owner_name : ''}` })) });
   if (sq.length) g.push({ t: '报价超 7 天未签', c: 'var(--warn)', items: sq.map(x => ({ id: x.id, name: x.name,
     sub: `报价 ¥${money(x.quote_amount)}${x.owner_name ? ' · ' + x.owner_name : ''}` })) });
-  if (rc.length) g.push({ t: '应收未收', c: '#7a2fd6', items: rc.map(x => ({ id: x.id, name: x.name,
+  if (rc.length) g.push({ t: '应收未收', c: '#7a2fd6', tab: 'pay', items: rc.map(x => ({ id: x.id, name: x.name,
     sub: `还差 ¥${money((x.deal_amount || 0) - (x.paid_amount || 0))}` })) });
   return g;
 }
@@ -1392,7 +1413,7 @@ async function openBell(){
       <span class="hint" style="font-weight:400">${n ? n + ' 项要处理' : '今天都清空了'}</span></h3>
     <button class="ghost" style="flex:0 0 auto;width:36px;height:36px;padding:0;border-radius:9px;color:var(--mut);font-size:16px;line-height:1" onclick="closeModal()">✕</button></div>
     ${g.length ? g.map(x => `<div class="bsec"><h4><i style="background:${x.c}"></i>${x.t}<span class="hint" style="font-weight:400">${x.items.length}</span></h4>
-      ${x.items.map(it => `<button class="blt" onclick="closeModal();openCust(${it.id})"><b>${esc(it.name)}</b><span>${esc(it.sub)}</span></button>`).join('')}</div>`).join('')
+      ${x.items.map(it => `<button class="blt" onclick="closeModal();openCust(${it.id},'${x.tab||""}')"><b>${esc(it.name)}</b><span>${esc(it.sub)}</span></button>`).join('')}</div>`).join('')
     : `<p class="hint" style="padding:14px 0 6px">没有逾期、没有拖着的报价、没有欠款，今天挺清爽。</p>`}
     <div style="margin-top:16px;display:flex;gap:8px">
       <button class="sm pri" onclick="closeModal();go('home')">去工作台</button>
@@ -1504,8 +1525,9 @@ const userSel = (id, sel, roles) => { const us = S.cache.projUsers||[]; const fi
 const projStage = (wf,k) => (wf&&wf.stages||[]).find(s=>s.key===k)?.name || k;
 
 async function viewProj(v){
-  const f = S.cache.projF = S.cache.projF || { scope: 'mine', q: '', stage: '' };
   const canAll = hasPerm('project.view_all');
+  // 有「看全部项目」权限的角色默认看本店全部（避免老板/店长一进来看到 0 个）
+  const f = S.cache.projF = S.cache.projF || { scope: canAll ? 'all' : 'mine', q: '', stage: '' };
   const qs = new URLSearchParams({ scope: f.scope }); if (f.q) qs.set('q', f.q); if (f.stage) qs.set('stage', f.stage);
   let d; try { d = await api('/projects?' + qs); } catch(e){ v.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   S.workflow = d.workflow;
@@ -1517,13 +1539,21 @@ async function viewProj(v){
     <div class="l2"><span>负责人 ${esc(r.owner_name||'—')}</span>${r.due_date?`<span>约定 ${esc(r.due_date)}</span>`:''}${r.next_plan?`<span class="${r.overdue?'tag risk':''}">计划 ${esc(String(r.next_plan).slice(0,10))}</span>`:''}${r.open_issues?`<span class="tag risk">${r.open_parts?'待补件 · ':''}${r.open_issues} 个未关闭问题</span>`:''}</div>
     <div class="nx">下一步：${esc(r.next_step||'—')}<span>${r.assignee_name?' · '+esc(r.assignee_name):''}</span></div>
   </button>`;
-  v.innerHTML = phead('交付项目', `${rows.length} 个进行中`, hasPerm('project.create')?`<button class="sm pri" onclick="askNewProject()">＋ 新建项目</button>`:'')
+  const scopeTxt = f.scope === 'all' ? '本店全部' : '我的进行中';
+  const emptyHtml = !rows.length
+    ? (f.q || f.stage
+        ? emptyBox('当前筛选条件下没有项目，试试清空搜索或阶段')
+        : (canAll && f.scope === 'mine'
+            ? `<div class="card"><p class="hint" style="margin:0 0 10px">当前范围「我的进行中」没有项目。可以切到本店全部看看。</p><button class="sm pri" onclick="S.cache.projF.scope='all';viewProj($('#view'))">查看本店全部</button></div>`
+            : emptyBox(f.scope === 'all' ? '本店暂无进行中的交付项目' : '你名下暂无进行中的交付项目')))
+    : rows.map(row).join('');
+  v.innerHTML = phead('交付项目', `${rows.length} 个进行中 · 当前范围：${scopeTxt}`, hasPerm('project.create')?`<button class="sm pri" onclick="askNewProject()">＋ 新建项目</button>`:'')
     + seg
     + `<div class="card" style="margin-bottom:12px"><div class="row">
         <div><label>搜索客户 / 项目 / 参考号</label><input id="pq" value="${esc(f.q)}" placeholder="输入后回车" onkeydown="if(event.key==='Enter'){S.cache.projF.q=this.value.trim();viewProj(\$('#view'))}" onchange="S.cache.projF.q=this.value.trim();viewProj(\$('#view'))"></div>
         <div><label>阶段</label><select onchange="S.cache.projF.stage=this.value;viewProj(\$('#view'))"><option value="">全部</option>${wf.stages.map(s=>`<option value="${s.key}" ${f.stage===s.key?'selected':''}>${esc(s.name)}</option>`).join('')}</select></div>
       </div></div>`
-    + (rows.length ? rows.map(row).join('') : emptyBox('没有符合条件的交付项目'));
+    + emptyHtml;
 }
 
 async function openProj(id){
@@ -1719,9 +1749,12 @@ function evtLine(e){
     <div class="ed">${esc(e.summary||e.action)}${who?' — '+esc(who):''}</div>${next}</div></div>`;
 }
 function renderFeedCard(){
-  return `<div class="card" id="feedCard"><h3><span>订单实时动态</span><span class="hint" id="feedSync" style="font-weight:400">同步中…</span></h3>
-    <div class="feed" id="feed"><p class="hint">加载中…</p></div></div>`;
+  const open = S.cache.feedOpen !== false;
+  return `<div class="card" id="feedCard"><h3><span>订单实时动态</span><span class="hint" id="feedSync" style="font-weight:400">同步中…</span>
+    <button class="sm ghost" style="margin-left:auto" onclick="toggleFeed()">${open?'收起':'展开'}</button></h3>
+    <div class="feed" id="feed" style="${open?'':'display:none'}"><p class="hint">加载中…</p></div></div>`;
 }
+function toggleFeed(){ S.cache.feedOpen = S.cache.feedOpen === false; const f=document.getElementById('feed'); const card=document.getElementById('feedCard'); if(f){ f.style.display = S.cache.feedOpen ? '' : 'none'; } const b=card&&card.querySelector('h3 button'); if(b) b.textContent = S.cache.feedOpen ? '收起' : '展开'; }
 let FEED_TIMER=null, FEED_SINCE=0;
 async function feedPoll(){
   try{
@@ -1733,6 +1766,8 @@ async function feedPoll(){
       // 首次有数据直接铺；后续追加到顶部不打断（记录滚动位置）
       if(feed.dataset.init!=='1'){ feed.innerHTML=html; feed.dataset.init='1'; }
       else { feed.querySelector('.feed-empty')?.remove(); feed.insertAdjacentHTML('afterbegin',html); }
+      // 列表只保留最近 12 条，避免卡片过长
+      const evts=feed.querySelectorAll('.evt'); if(evts.length>12) for(let i=12;i<evts.length;i++) evts[i].remove();
     } else if(feed.dataset.init!=='1'){ feed.innerHTML='<p class="hint feed-empty" style="padding:8px 2px">暂无动态。员工正常开展业务，这里会自动出现。</p>'; feed.dataset.init='1'; }
     const s=document.getElementById('feedSync'); if(s) s.textContent='最近同步 '+new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
   }catch(e){ const s=document.getElementById('feedSync'); if(s) s.textContent='同步失败，稍后重试'; }
