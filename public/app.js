@@ -1082,11 +1082,20 @@ function roleOptions(selected){
 async function addUserGo(){
   const username = ($('#auName').value||'').trim().toLowerCase(), name = ($('#auReal').value||'').trim();
   const pw = ($('#auPw').value||'').trim();
+  const role = $('#auRole') ? $('#auRole').value : '';
   if(!username||!name){ toast('账号和姓名都要填', 'bad'); return; }
   if(pw.length<6){ toast('密码至少 6 位', 'bad'); return; }
-  try{ await api('/users', {method:'POST', body:JSON.stringify({username, name, role:$('#auRole').value, password:pw})});
-    toast('已创建', 'ok'); closeModal(); viewAdmin($('#view'));
-  }catch(e){ toast(e.message, 'bad'); }
+  if(!role){ toast('请选择角色（当前账号可分配的角色为空，请先在角色权限里配置）', 'bad'); return; }
+  const btn = [...document.querySelectorAll('#modal button')].find(b=>b.textContent.trim()==='创建');
+  if(btn) btn.disabled = true;
+  try{ await api('/users', {method:'POST', body:JSON.stringify({username, name, role, password:pw})});
+    toast('已创建：' + username + '（初始密码 ' + pw + '）', 'ok'); closeModal();
+    try{ await refreshMeta(); }catch(e){}
+    viewAdmin($('#view'));
+  }catch(e){
+    toast(e.message === '请先登录' ? '登录已过期，请重新登录后再操作' : e.message, 'bad');
+    if(btn) btn.disabled = false;
+  }
 }
 
 function askEditUser(id, username, name, role){
@@ -1102,12 +1111,14 @@ async function editUserGo(id){
 }
 function askResetPw(id, username){
   openModal(`<div class="mhead"><h3>修改 ${esc(username)} 的密码</h3></div>
-  <label>新密码</label><input id="rpPw" value="${genPw()}">
-  <p class="hint" style="margin-top:8px">保存后立即生效。</p>
-  <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="resetPwGo(${id})">确认修改</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
+  <label>新密码（至少 6 位）</label><input id="rpPw" value="${genPw()}">
+  <p class="hint" style="margin-top:8px">保存后立即生效，员工用新密码登录。</p>
+  <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="resetPwGo(${id})">保存</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
 }
 async function resetPwGo(id){
-  try{ await api('/users/'+id+'/password', {method:'POST', body:JSON.stringify({password:$('#rpPw').value})});
+  const pw = ($('#rpPw').value||'').trim();
+  if(pw.length < 6){ toast('密码至少 6 位', 'bad'); return; }
+  try{ await api('/users/'+id+'/password', {method:'POST', body:JSON.stringify({password:pw})});
     toast('密码已修改', 'ok'); closeModal();
   }catch(e){ toast(e.message, 'bad'); }
 }
