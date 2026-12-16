@@ -296,7 +296,7 @@ async function viewList(v){
   $('#listBody').innerHTML = `<h3><b style="color:var(--fg)">${rows.length}</b> 个客户
     <span style="color:var(--line);margin:0 4px">|</span>报价 <b style="color:var(--fg)">¥${money(r.sum.quote)}</b>
     <span style="color:var(--line);margin:0 4px">|</span>已收 <b style="color:var(--acc)">¥${money(r.sum.paid)}</b></h3>
-  <table class="mob"><thead><tr><th>客户</th><th>小区/户型</th><th>渠道</th><th>阶段</th><th>方案/深化</th><th>意向</th><th>负责人</th><th>报价</th><th>下次跟进</th></tr></thead><tbody>
+  <table class="mob"><thead><tr><th>客户</th><th>小区/户型</th><th>渠道</th><th>阶段</th><th>方案</th><th>深化</th><th>意向</th><th>负责人</th><th>报价</th><th>下次跟进</th></tr></thead><tbody>
   ${rows.map(c=>{const od=c.next_follow_at&&dt(c.next_follow_at)<new Date().toISOString().slice(0,10);
     return `<tr onclick="openCust(${c.id})" style="--sc:${stageHex(c.stage)};cursor:pointer">
     <td class="t" data-l="客户"><b>${esc(c.name)}</b>
@@ -306,7 +306,8 @@ async function viewList(v){
     <td class="hm" data-l="小区/户型">${esc(c.community||'—')}${c.house_type?' · '+esc(c.house_type):''}${c.area?' · '+esc(c.area)+'㎡':''}</td>
     <td class="hm" data-l="渠道"><span class="chan">${esc(c.channel||'—')}</span></td>
     <td class="hm" data-l="阶段"><span class="tag ${stageCls(c.stage)}">${esc(c.stage)}</span></td>
-    <td class="hm" data-l="方案/深化">${c.design_name ? person(c.design_name, 22, c.design_avatar) : '<span class="hint">—</span>'}</td>
+    <td class="hm" data-l="方案">${c.scheme_name ? person(c.scheme_name, 22, c.scheme_avatar) : '<span class="hint">—</span>'}</td>
+    <td class="hm" data-l="深化">${c.detail_name ? person(c.detail_name, 22, c.detail_avatar) : '<span class="hint">—</span>'}</td>
     <td class="hm" data-l="意向">${c.grade?`<span class="grade ${esc(c.grade)}">${esc(c.grade)}</span>`:'<span class="hint">—</span>'}</td>
     <td class="hm" data-l="负责人">${person(c.owner_name||'未分配', 22, c.owner_avatar)}</td>
     <td class="hm" data-l="报价">${moneyOr(c.quote_amount) ? '¥'+money(c.quote_amount) : '<span class="hint">—</span>'}</td>

@@ -527,18 +527,26 @@ async function api(req, env, url) {
       quote: "c.quote_amount DESC", deal: "c.deal_amount DESC", created: "c.created_at DESC", name: "c.name ASC" };
     sql += " ORDER BY " + (SORT[qs.get("sort")] || SORT.stage) + ", c.id DESC LIMIT 1000";
     const rows = await all(env, sql, ...args);
-    // 方案/深化处理人：取该客户进行中订单里，阶段为「方案*」或「深化*」的责任人
+    // 方案 / 深化 两人分列：方案取方案类阶段责任人；深化取深化/图纸/下单类阶段责任人
     if (rows.length) {
       const ids = rows.map(r => r.id);
       const ph = ids.map(() => "?").join(",");
-      const dsg = await all(env, `SELECT p.customer_id, p.stage, a.name design_name, a.avatar design_avatar
+      const ps = await all(env, `SELECT p.customer_id, p.stage, a.name nm, a.avatar av
         FROM projects p LEFT JOIN users a ON a.id = COALESCE(p.assignee_id, p.owner_id)
-        WHERE p.customer_id IN (${ph}) AND p.status='active'
-          AND (p.stage LIKE '%scheme%' OR p.stage LIKE '%detail%' OR p.stage LIKE '%图纸%')
-        ORDER BY p.customer_id, p.id DESC`, ...ids);
+        WHERE p.customer_id IN (${ph}) AND p.status='active' ORDER BY p.customer_id, p.id DESC`, ...ids);
       const byCust = {};
-      for (const p of dsg) if (!byCust[p.customer_id]) byCust[p.customer_id] = p;
-      for (const r of rows) { const d = byCust[r.id]; r.design_name = d?.design_name || null; r.design_avatar = d?.design_avatar || null; }
+      for (const p of ps) { (byCust[p.customer_id] = byCust[p.customer_id] || []).push(p); }
+      const isScheme = st => /scheme/.test(String(st));
+      const isDetail = st => /detail|drawing|ordered|图纸/.test(String(st));
+      for (const r of rows) {
+        const list = byCust[r.id] || [];
+        const sp = list.find(p => isScheme(p.stage));
+        const dp = list.find(p => isDetail(p.stage));
+        r.scheme_name = sp ? sp.nm : null; r.scheme_avatar = sp ? sp.av : null;
+        r.detail_name = dp ? dp.nm : null; r.detail_avatar = dp ? dp.av : null;
+        // 兼容旧字段：design_* 仍指向「正在方案/深化的谁」（优先深化，其次方案）
+        const cur = dp || sp; r.design_name = cur ? cur.nm : null; r.design_avatar = cur ? cur.av : null;
+      }
     }
     const sum = rows.reduce((a, r) => ({ quote: a.quote + r.quote_amount, deal: a.deal + r.deal_amount, paid: a.paid + r.paid_amount }), { quote: 0, deal: 0, paid: 0 });
     return json({ rows, total: rows.length, sum });
