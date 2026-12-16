@@ -206,7 +206,9 @@ export async function messageRoutes(ctx) {
         FROM issues i JOIN projects p ON p.id=i.project_id JOIN customers c ON c.id=p.customer_id
         WHERE i.status='pending' ORDER BY i.id DESC LIMIT 50`).all()).results || [];
     }
-    return json({ projects, issues: issuesMine, review, pending, overdue, overdueProjects, submitted,
+    // 待我确认的责任转交
+    const transfers = (await q(env.DB, `SELECT id,from_name,to_name,summary,reason,created_at FROM transfer_requests WHERE to_user_id=? AND status='pending' ORDER BY id DESC LIMIT 20`, me.id).all()).results || [];
+    return json({ projects, issues: issuesMine, review, pending, overdue, overdueProjects, submitted, transfers,
       can: { review: can(me, "issue.review"), assign: can(me, "issue.assign") } });
   }
 

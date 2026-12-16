@@ -3,6 +3,7 @@
 //   - employees.user_id 唯一指向 users.id；员工先建档时自动建一个「未开通」账号壳（pass_hash NULL，不能登录）
 //   - users.role 保留为主角色（兼容旧逻辑）；user_roles 存多角色；auth() 取并集
 //   - 岗位 position 只是档案文本（多个用逗号分隔），不与系统角色强绑定
+import { buildTransferScope } from "./transfers.js";
 const q = (DB, sql, ...a) => DB.prepare(sql).bind(...a);
 const b64ToBuf = (b64) => { const s = atob(b64); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
 const bufToB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
@@ -43,7 +44,10 @@ export async function hrRoutes(ctx) {
   if (p === "/employees" && m === "GET") {
     if (!can(me, "user.manage")) return bad("当前角色没有「人员管理」权限", 403);
     const rows = (await q(DB, `SELECT e.*, u.username, u.role, u.active user_active, (u.pass_hash IS NOT NULL) has_account,
-        mgr.name manager_name
+        mgr.name manager_name,
+        (SELECT COUNT(*) FROM customers c WHERE c.owner_id=e.user_id AND c.deleted_at IS NULL) cust_n,
+        (SELECT COUNT(*) FROM projects p WHERE (p.owner_id=e.user_id OR p.assignee_id=e.user_id) AND p.status='active') proj_n,
+        (SELECT COUNT(*) FROM issues i WHERE i.assignee_id=e.user_id AND i.status<>'closed') issue_n
       FROM employees e LEFT JOIN users u ON u.id=e.user_id LEFT JOIN employees mgr ON mgr.id=e.manager_id
       ORDER BY e.id`).all()).results || [];
     const allRoles = (await q(DB, "SELECT user_id,role_key FROM user_roles").all()).results || [];
@@ -121,7 +125,13 @@ export async function hrRoutes(ctx) {
     }
     await audit(env, me, "employee", e.id, statusChanged ? "status" : "edit", e.name,
       statusChanged || (b.name !== undefined ? String(b.name).trim() : e.name), statusChanged || "");
-    return json({ ok: true });
+    let pending = null;
+    if (statusChanged && statusChanged !== "active" && e.user_id) {
+      try { const sc = await buildTransferScope(env, e.user_id);
+        pending = { customers: sc.customers.length, projects: sc.project_owners.length + sc.project_assignees.length, issues: sc.issues.length };
+      } catch { }
+    }
+    return json({ ok: true, pending });
   }
 
   /* 开通/修改账号 + 设置多角色 */

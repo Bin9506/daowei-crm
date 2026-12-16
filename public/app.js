@@ -630,7 +630,7 @@ ${isAdminAcc ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;
     <div class="logwrap"><table class="mob"><thead><tr><th>工号</th><th>姓名</th><th>部门</th><th>岗位</th><th>直属负责人</th><th>状态</th><th>账号</th><th>角色</th><th>操作</th></tr></thead><tbody>
     ${(S.cache.employees||[]).map(e=>`<tr>
       <td data-l="工号">${esc(e.employee_no)}</td>
-      <td data-l="姓名"><b>${esc(e.name)}</b></td>
+      <td data-l="姓名"><b>${esc(e.name)}</b>${(e.cust_n||e.proj_n||e.issue_n)?`<span class="sub">名下 客户${e.cust_n||0} · 项目${e.proj_n||0} · 工单${e.issue_n||0}</span>`:''}</td>
       <td data-l="部门">${esc(e.department||'—')}</td>
       <td data-l="岗位">${esc(e.position||'—')}</td>
       <td data-l="直属负责人">${esc(e.manager_name||'—')}</td>
@@ -640,6 +640,7 @@ ${isAdminAcc ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;
       <td data-l="操作"><span style="display:flex;gap:6px;flex-wrap:wrap">
         <button class="sm" onclick="empEdit(${e.id})">编辑</button>
         <button class="sm" onclick="empAccount(${e.id})">${e.has_account?'账号/角色':'开通账号'}</button>
+        ${(e.cust_n||e.proj_n||e.issue_n)?`<button class="sm" onclick="empTransfer(${e.user_id},'${esc(e.name)}')">转交</button>`:''}
         ${e.status==='active'?`<button class="sm danger" onclick="empSetStatus(${e.id},'resigned')">离职</button>`:`<button class="sm" onclick="empSetStatus(${e.id},'active')">复职</button>`}
       </span></td></tr>`).join('') || '<tr><td colspan="9" class="hint">还没有员工档案</td></tr>'}
     </tbody></table></div></div>` : '';
@@ -1742,7 +1743,7 @@ async function paintMsgBell(){
 async function openMsgCenter(){
   let d; try{ d=await api('/messages'); }catch(e){ toast(e.message,'bad'); return; }
   const rows=d.rows||[];
-  const row=m=>`<button class="blt" onclick="msgOpen(${m.id},${m.project_id||0},${!!m.read_at})">
+  const row=m=>`<button class="blt" onclick="msgOpen(${m.id},${m.project_id||0},${!!m.read_at},'${esc(m.kind||"")}')">
     <b>${esc(m.title)}${m.read_at?'':' <i style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--bad);vertical-align:middle"></i>'}</b>
     <span>${esc(m.cname?m.cname+' · ':'')}${esc(m.project_name||'')}${m.next_step?' · 下一步：'+esc(m.next_step):''} · ${esc((m.created_at||'').slice(5,16).replace('T',' '))}</span></button>`;
   openModal(`<div class="mhead"><h3>消息 <span class="hint" style="font-weight:400">${rows.filter(m=>!m.read_at).length} 条未读</span></h3>
@@ -1750,9 +1751,10 @@ async function openMsgCenter(){
     ${rows.length?rows.map(row).join(''):'<p class="hint" style="padding:14px 0 6px">没有新消息。轮到你的活会出现在这里。</p>'}
     ${rows.length?'<div style="margin-top:16px"><button class="sm" onclick="msgReadAll()">全部标为已读</button></div>':''}`);
 }
-async function msgOpen(id,pid,read){
+async function msgOpen(id,pid,read,kind){
   try{ if(!read) await api('/messages/read',{method:'POST',body:JSON.stringify({id})}); }catch(e){}
   paintMsgBell();
+  if(kind==='transfer_request'){ closeModal(); go('home'); return; }
   if(pid){ closeModal(); openProj(pid); } else { openMsgCenter(); }
 }
 async function msgReadAll(){ try{ await api('/messages/read',{method:'POST',body:JSON.stringify({all:true})}); toast('已全部标为已读','ok'); paintMsgBell(); openMsgCenter(); }catch(e){ toast(e.message,'bad'); } }
@@ -1819,7 +1821,9 @@ async function renderWorkbench(){
     ? `<div class="todo"><h4><i style="background:${color}"></i>${title}<b>${rows.length}</b></h4>${rows.slice(0,6).map(fn).join('')}</div>` : '';
   const projFn=p=>`<div class="ti" onclick="openProj(${p.id})"><b>${esc(p.cname||'')} · ${esc(p.name)}</b><span>${esc(p.stage)}${p.next_step?' · '+esc(p.next_step):''}${p.due_date?' · 约定 '+esc(p.due_date):''}${p.plan_at?' · 计划 '+esc(p.plan_at):''}</span></div>`;
   const issueFn=i=>`<div class="ti" onclick="openProj(${i.project_id})"><b>${esc(i.cname||'')} · ${esc(i.project_name||'')}</b><span>${esc(i.type)}：${esc(i.descr||'')}${i.due_at?' · 期限 '+esc(i.due_at):''}</span></div>`;
+  const transferFn=t=>`<div class="ti" onclick="openTransfer(${t.id})"><b>${esc(t.from_name||'')} → ${esc(t.to_name||'')}</b><span>${esc(t.summary||'')}${t.reason?' · '+esc(t.reason):''}</span></div>`;
   const pool = {
+    transfers:   sec('待我确认的转交', '#0d9488', w.transfers, transferFn),
     overdue:     sec('逾期待处理', '#dc3227', w.overdue, issueFn),
     overdueProj: sec('逾期未完成的计划', '#dc3227', w.overdueProjects, projFn),
     proj:        sec(rec.projTitle||'待推进的交付', '#2f6bff', projRows, projFn),
@@ -1828,7 +1832,7 @@ async function renderWorkbench(){
     pending:     sec('待派单', '#dc3227', w.pending, issueFn),
     submitted:   sec(rec.submittedTitle||'我提交的', '#0d9488', w.submitted, issueFn),
   };
-  const blocks = rec.order.map(k=>pool[k]).filter(Boolean).join('');
+  const blocks = pool.transfers + rec.order.map(k=>pool[k]).filter(Boolean).join('');
   return blocks ? `<div class="card" style="margin-top:12px"><h3>我的待办 <span class="hint" style="font-weight:400">轮到你的活，办完自动消失</span></h3><div class="todo-grid">${blocks}</div></div>` : '';
 }
 
@@ -1877,4 +1881,54 @@ async function empSetStatus(id, status){
   if(status==='resigned' && !confirm('确认办理离职？将停用账号并禁止新分配；历史记录保留。')) return;
   try{ await api('/employees/'+id,{method:'PATCH',body:JSON.stringify({status})}); toast('已更新','ok'); viewAdmin($('#view')); }
   catch(e){ toast(e.message,'bad'); }
+}
+
+/* ================= 责任转交 ================= */
+async function empTransfer(uid, name){
+  let as=[]; try{ as=(await api('/assignees')).rows.filter(x=>x.id!==uid); }catch(e){}
+  openModal(`<div class="mhead"><h3>发起转交 · ${esc(name)}</h3></div>
+    <label>转交给（在职员工）*</label><select id="trTo"><option value="">请选择</option>${as.map(x=>`<option value="${x.id}">${esc(x.name)}（${esc(x.employee_no||'')}）</option>`).join('')}</select>
+    <div id="trPreview" class="hint" style="margin-top:10px;line-height:1.7">选择接收人后显示将转交的内容</div>
+    <label>转交原因</label><input id="trReason" placeholder="如：离职交接 / 调岗">
+    <p class="hint">接收人确认后才生效；确认前原负责人仍是当前责任人。由角色/状态推导的待办不批量转交。</p>
+    <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" id="trGo" onclick="empTransferGo(${uid})">发起转交</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
+  const sel=$('#trTo'); if(sel) sel.onchange=async()=>{ const to=sel.value; const box=$('#trPreview'); if(!box) return; if(!to){ box.textContent='选择接收人后显示将转交的内容'; return; }
+    try{ const r=await api('/transfers/preview?from='+uid+'&to='+to); const sc=r.scope||{};
+      box.innerHTML = '<b>'+esc(r.summary)+'</b>' + (sc.customers_detail?.length?'<br>客户：'+sc.customers_detail.map(x=>esc(x.name)).join('、'):'') + (sc.project_owners_detail?.length?'<br>项目负责人：'+sc.project_owners_detail.map(x=>esc(x.name)).join('、'):'') + (sc.project_assignees_detail?.length?'<br>项目下一步责任人：'+sc.project_assignees_detail.map(x=>esc(x.name)).join('、'):'') + (sc.issues_detail?.length?'<br>未关闭工单：'+sc.issues_detail.map(x=>esc(x.type+' '+x.descr)).join('；'):'') + (sc.unresolved?.length?'<br><span style="color:var(--bad)">无法自动归属（需人工处理）：'+sc.unresolved.map(x=>esc(x.name)).join('、')+'</span>':'') + (sc.derived_note?'<br>'+esc(sc.derived_note):'');
+    }catch(e){ box.textContent=e.message; }
+  };
+}
+async function empTransferGo(uid){
+  const to=Number($('#trTo').value)||0; if(!to){ toast('请选择接收人','bad'); return; }
+  const btn=$('#trGo'); btn.disabled=true;
+  try{ await api('/transfers',{method:'POST',body:JSON.stringify({from_user_id:uid,to_user_id:to,reason:$('#trReason').value.trim()})});
+    toast('已发起转交，等待接收人确认','ok'); closeModal(); viewAdmin($('#view'));
+  }catch(e){ toast(e.message,'bad'); btn.disabled=false; }
+}
+async function openTransfer(id){
+  let d; try{ const r=await api('/transfers?scope=mine'); d=(r.rows||[]).find(x=>x.id===id); }catch(e){ toast(e.message,'bad'); return; }
+  if(!d){ toast('转交申请不存在','bad'); return; }
+  const sc=d.scope||{};
+  const lists = [
+    sc.customers_detail?.length?'客户：'+sc.customers_detail.map(x=>esc(x.name)).join('、'):'',
+    sc.project_owners_detail?.length?'项目负责人：'+sc.project_owners_detail.map(x=>esc(x.name)).join('、'):'',
+    sc.project_assignees_detail?.length?'项目下一步责任人：'+sc.project_assignees_detail.map(x=>esc(x.name)).join('、'):'',
+    sc.issues_detail?.length?'未关闭工单：'+sc.issues_detail.map(x=>esc(x.type+' '+x.descr)).join('；'):'',
+    sc.unresolved?.length?'<span style="color:var(--bad)">无法自动归属（需管理员人工处理）：'+sc.unresolved.map(x=>esc(x.name)).join('、')+'</span>':'',
+    sc.derived_note?esc(sc.derived_note):'',
+  ].filter(Boolean).join('<br>');
+  const pending = d.status==='pending';
+  openModal(`<div class="mhead"><h3>责任转交确认</h3></div>
+    <p class="hint" style="line-height:1.8">${esc(d.from_name)} 的责任转交给 <b>${esc(d.to_name)}</b>${d.reason?'（原因：'+esc(d.reason)+'）':''}<br>${lists}</p>
+    ${pending?`<label>拒绝原因（拒绝时填）</label><input id="trRejectNote" placeholder="如：当前工作量已满">
+      <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="transferDecide(${id},'confirm')">确认接收</button><button class="sm danger" onclick="transferDecide(${id},'reject')">拒绝</button><button class="ghost" onclick="closeModal()">稍后</button></div>`
+    :`<p class="hint">该申请状态：${esc(d.status)}${d.decide_note?'（'+esc(d.decide_note)+'）':''}</p>`}`);
+}
+async function transferDecide(id, act){
+  const note = act==='reject' ? (($('#trRejectNote')&&$('#trRejectNote').value)||'').trim() : '';
+  if(act==='reject' && !note){ toast('拒绝请写明原因','bad'); return; }
+  try{ await api('/transfers/'+id+'/'+act,{method:'POST',body:JSON.stringify(act==='reject'?{note}:{})});
+    toast(act==='confirm'?'已确认接收，责任已转交':'已拒绝转交','ok'); closeModal();
+    if(S.tab==='home'){ S.dash=null; viewHome($('#view')); } else if(S.tab==='admin') viewAdmin($('#view'));
+  }catch(e){ toast(e.message,'bad'); }
 }
