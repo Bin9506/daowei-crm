@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
 <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png?v=3">
 <link rel="manifest" href="/manifest.json?v=3">
-<link rel="prefetch" href="/app.js?v=4" as="script" fetchpriority="low">
+<link rel="prefetch" href="/app.js?v=5" as="script" fetchpriority="low">
 <style>
 :root{
   --bg:#f6f7f9; --surface:#ffffff; --line:#e6e8ed; --line2:#f0f1f4;
@@ -685,6 +685,25 @@ td{font-variant-numeric:tabular-nums}
 .logoPick .pvw svg{width:24px;height:24px;stroke:#fff;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .logoPick .pvw img{width:100%;height:100%;object-fit:cover}
 
+
+/* ---- 交付项目 ---- */
+.steps{display:flex;gap:6px;overflow-x:auto;padding:4px 0 10px;scrollbar-width:none}
+.steps::-webkit-scrollbar{display:none}
+.steps .st{flex:0 0 auto;display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--mut);white-space:nowrap}
+.steps .st i{width:18px;height:18px;border-radius:50%;background:#eef0f4;color:#667085;font-style:normal;font-size:10.5px;display:inline-flex;align-items:center;justify-content:center}
+.steps .st.done i{background:var(--ok-soft);color:#0a7c31}
+.steps .st.cur{color:var(--fg);font-weight:600}
+.steps .st.cur i{background:var(--acc);color:#fff}
+.steps .st:not(:last-child)::after{content:'';width:14px;height:1px;background:var(--line2);margin-left:6px}
+.prow{display:block;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px;cursor:pointer}
+.prow .l1{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.prow .l1 b{font-size:14.5px}
+.prow .l2{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:7px;font-size:12px;color:var(--mut)}
+.prow .nx{margin-top:8px;font-size:12.5px;color:var(--fg)}
+.prow .nx span{color:var(--mut)}
+.tag.risk{background:#fee4e2;color:#b42318}
+.tag.ok{background:var(--ok-soft);color:#0a7c31}
+.tag.acc{background:var(--acc-soft);color:var(--acc-h)}
 </style>
 </head>
 <body>
@@ -739,7 +758,7 @@ td{font-variant-numeric:tabular-nums}
 <div id="toasts"></div>
 
 <script>
-const S = { me:{}, stages:[], channels:[], pools:[], roles:{}, rolesMeta:[], permDef:[], perms:[], myrank:0, dash:null, tab:'home', cache:{} };
+const S = { me:{}, stages:[], channels:[], pools:[], roles:{}, rolesMeta:[], permDef:[], perms:[], myrank:0, dash:null, workflow:null, tab:'home', cache:{} };
 let LAST_ROWS = [];
 /* 品牌：店名/副标题/主题色/Logo（管理页可改，登录页先从 /public/brand 取） */
 const CUBE_SVG = '<path d="M12 4.3 19.1 8.4v7.1L12 19.7 4.9 15.5v-7.1z"/><path d="M12 4.3v15.4"/><path d="M4.9 8.4 12 12.6 19.1 8.4"/>';
@@ -772,7 +791,8 @@ const STAGEHEX = ['#8a919e','#2f6bff','#0ea5e9','#7a2fd6','#d97706','#0c9d3f','#
 const POOLC = {'正常':'#0c9d3f','待跟进':'#d97706','蓄水池':'#2f6bff','无效':'#c9cdd4'};
 const KIC = {
   users:'<path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87"/>',
-  warn:'<path d="M10.3 3.9 1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
+  proj:'<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
+warn:'<path d="M10.3 3.9 1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
   quote:'<path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h4"/>',
   cash:'<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
   deal:'<path d="M22 11.1V12a10 10 0 11-5.9-9.1"/><path d="M9 11l3 3L22 4"/>',
@@ -802,7 +822,7 @@ function greet(){
   if(h<6) return '凌晨好'; if(h<11) return '早上好'; if(h<14) return '中午好'; if(h<18) return '下午好'; return '晚上好';
 }
 function navTabs(){
-  return TABS.filter(([k])=> k==='home' || k==='list' || k==='warn'
+  return TABS.filter(([k])=> k==='home' || k==='list' || k==='proj' || k==='warn'
     ? true
     : k==='stats' ? hasPerm('stats.view')
     : k==='admin' ? (hasPerm('user.manage')||hasPerm('role.manage')||hasPerm('audit.view')||hasPerm('stats.view'))
@@ -850,7 +870,7 @@ async function boot(){
       locked:!!r.locked, nperm:(r.nperm!=null?r.nperm:Object.keys(r.perms||{}).filter(k=>r.perms[k]).length)}));
     S.permDef = (me.perm_def||[]).map(p=>({key:p.k, name:p.n, group:p.g, desc:p.d||''}));
     S.perms = Object.keys(me.my_perms||{}).filter(k=>(me.my_perms||{})[k]);
-    S.myrank = me.my_rank||0; S.dash = me.dash||null;
+    S.myrank = me.my_rank||0; S.dash = me.dash||null; S.workflow = me.workflow||null;
     await ensureApp();
     $('#login').classList.add('hide'); $('#app').classList.remove('hide');
     buildNav(); render();
@@ -891,7 +911,8 @@ function ensureApp(){
   if(_appP) return _appP;
   _appP = new Promise((res, rej)=>{
     const sc = document.createElement('script');
-    sc.src = '/app.js?v=4';
+    sc.src = '/app.js?v=5';
+  sc.onload = () => { const aw = document.createElement('script'); aw.src = '/admin_workflow.js'; document.head.appendChild(aw); };
     sc.onload = ()=>res();
     sc.onerror = ()=>{ _appP = null; rej(new Error('应用脚本加载失败，请刷新重试')); };
     document.body.appendChild(sc);
