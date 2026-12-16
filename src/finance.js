@@ -13,18 +13,22 @@ export async function financeRoutes(ctx) {
     if (!canView()) return bad("当前角色没有财务查看权限", 403);
     const rows = (await q(`SELECT p.id,p.name,p.status,p.stage,p.contract_amount,
         c.id customer_id,c.name customer_name,c.code customer_code,
-        COALESCE((SELECT SUM(amount) FROM payments WHERE project_id=p.id),0) paid
+        COALESCE((SELECT SUM(amount) FROM payments WHERE project_id=p.id),0) paid,
+        (SELECT MAX(pay_date) FROM payments WHERE project_id=p.id) last_pay_date
       FROM projects p JOIN customers c ON c.id=p.customer_id
       ORDER BY CASE WHEN p.status='active' THEN 0 ELSE 1 END, p.id DESC LIMIT 300`).all()).results || [];
     const projects = rows.map(r => {
       const contract = Number(r.contract_amount || 0), paid = Number(r.paid || 0);
       return { ...r, contract_amount: contract, paid, balance: contract > 0 ? Math.max(0, contract - paid) : Math.max(0, -paid) };
     });
-    const unCount = (await q("SELECT COUNT(*) n, COALESCE(SUM(amount),0) amt FROM payments WHERE project_id IS NULL").first()) || { n: 0, amt: 0 };
+    const unQ = String(url.searchParams.get("un_q") || "").trim().slice(0, 40);
+    const unWhere = "pay.project_id IS NULL" + (unQ ? " AND (c.name LIKE ? OR pay.kind LIKE ? OR pay.method LIKE ? OR pay.note LIKE ?)" : "");
+    const unArgs = unQ ? [`%${unQ}%`, `%${unQ}%`, `%${unQ}%`, `%${unQ}%`] : [];
+    const unCount = (await q(`SELECT COUNT(*) n, COALESCE(SUM(pay.amount),0) amt FROM payments pay JOIN customers c ON c.id=pay.customer_id WHERE ${unWhere}`, ...unArgs).first()) || { n: 0, amt: 0 };
     const unPage = Math.max(0, Number(url.searchParams.get("un_page")) || 0);
     const unLimit = 100;
     const unassigned = (await q(`SELECT pay.id,pay.customer_id,c.name customer_name,c.code customer_code,pay.pay_date,pay.amount,pay.method,pay.kind,pay.note,pay.created_at
-      FROM payments pay JOIN customers c ON c.id=pay.customer_id WHERE pay.project_id IS NULL ORDER BY pay.id DESC LIMIT ? OFFSET ?`, unLimit, unPage * unLimit).all()).results || [];
+      FROM payments pay JOIN customers c ON c.id=pay.customer_id WHERE ${unWhere} ORDER BY pay.id DESC LIMIT ? OFFSET ?`, ...unArgs, unLimit, unPage * unLimit).all()).results || [];
     const refunds = (await q(`SELECT r.*,c.name customer_name,p.name project_name
       FROM refund_requests r LEFT JOIN customers c ON c.id=r.customer_id LEFT JOIN projects p ON p.id=r.project_id
       ORDER BY r.id DESC LIMIT 100`).all()).results || [];
@@ -36,7 +40,7 @@ export async function financeRoutes(ctx) {
       pendingRefunds: refunds.filter(r => r.status === 'pending').length,
       approvedRefunds: refunds.filter(r => r.status === 'approved').length,
     };
-    return json({ projects, unassigned, unassigned_total: { count: Number(unCount.n || 0), amount: Number(unCount.amt || 0) }, un_page: unPage, un_limit: unLimit, refunds, summary });
+    return json({ projects, unassigned, unassigned_total: { count: Number(unCount.n || 0), amount: Number(unCount.amt || 0) }, un_page: unPage, un_limit: unLimit, un_q: unQ, refunds, summary });
   }
 
   /* 某订单/客户的收款流水（最小字段） */

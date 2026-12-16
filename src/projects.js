@@ -199,6 +199,8 @@ export async function projectRoutes(ctx) {
     const pr = await loadProject(env, me, Number(mm[1]), can);
     if (!pr) return bad("项目不存在，或你没有权限查看", 404);
     const wf = parseWf(pr.workflow) || await workflow(env);
+    const pays = await q("SELECT id,pay_date,amount,method,kind,note,created_at FROM payments WHERE project_id=? ORDER BY pay_date, id", pr.id).all();
+    const order_paid = (pays.results || []).reduce((a, r) => a + Number(r.amount || 0), 0);
     const [nodes, atts, issues, accepts, handovers] = await Promise.all([
       q("SELECT * FROM project_nodes WHERE project_id=? ORDER BY id DESC", pr.id).all(),
       q("SELECT id,kind,version,key,mime,size,note,uploaded_name,created_at FROM attachments WHERE entity='project' AND entity_id=? ORDER BY id DESC", pr.id).all(),
@@ -209,6 +211,7 @@ export async function projectRoutes(ctx) {
     const stageChecklist = checklistFor(pr.stage); const nextStage = wf.stages[idxOf(wf, pr.stage) + 1] || null;
     return json({ project: { ...pr, stage_name: stageName(wf, pr.stage), stage_index: idxOf(wf, pr.stage) }, workflow: wf, stage_checklist: stageChecklist, require_handover: stageChecklist.length > 0 && !!nextStage,
       nodes: nodes.results || [], attachments: atts.results || [], issues: issues.results || [], acceptances: accepts.results || [],
+      payments: pays.results || [], order_paid,
       handovers: (handovers.results || []).map(h => { let c = null; try { c = JSON.parse(h.checklist_json); } catch {} return { ...h, checklist: c }; }) });
   }
   /* 登记验收记录（结案前必须有一条） */

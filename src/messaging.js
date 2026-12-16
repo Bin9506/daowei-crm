@@ -200,7 +200,7 @@ export async function messageRoutes(ctx) {
     // 待我推进的项目：下一步责任人是我（owner 且非终态）
     const projWhere = all ? "p.status='active' AND p.assignee_id=?" : "p.status='active' AND (p.assignee_id=? OR p.owner_id=?)";
     const projArgs = all ? [me.id] : [me.id, me.id];
-    const projects = (await q(env.DB, `SELECT p.id,p.name,p.stage,p.next_step,p.due_date,c.name cname
+    const projects = (await q(env.DB, `SELECT p.id,p.name,p.stage,p.next_step,p.due_date,p.stage_due_at,c.name cname
       FROM projects p JOIN customers c ON c.id=p.customer_id
       WHERE ${projWhere} ORDER BY p.due_date IS NULL, p.due_date, p.id DESC LIMIT 50`, ...projArgs).all()).results || [];
     // 待我处理的问题单：责任人或（有处理权时）分配给我的未关闭

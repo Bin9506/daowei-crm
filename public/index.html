@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
 <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png?v=3">
 <link rel="manifest" href="/manifest.json?v=3">
-<link rel="prefetch" href="/app.js?v=25" as="script" fetchpriority="low">
+<link rel="prefetch" href="/app.js?v=26" as="script" fetchpriority="low">
 <style>
 :root{
   --bg:#f6f7f9; --surface:#ffffff; --line:#e6e8ed; --line2:#f0f1f4;
@@ -718,6 +718,51 @@ td{font-variant-numeric:tabular-nums}
 .tag.risk{background:#fee4e2;color:#b42318}
 .tag.ok{background:var(--ok-soft);color:#0a7c31}
 .tag.acc{background:var(--acc-soft);color:var(--acc-h)}
+
+/* ==== OrbynAdmin-style light admin UI ==== */
+body{background:#f4f6f9}
+#side{width:236px;flex:0 0 236px;border-right:1px solid #eceef2;padding:16px 10px 10px}
+#top{height:60px;background:#fff;backdrop-filter:none;-webkit-backdrop-filter:none;border-bottom:1px solid #eceef2;padding:0 24px}
+.card{border-radius:14px;border:1px solid #eceef2;box-shadow:0 1px 2px rgba(16,24,40,.04);padding:18px;margin-bottom:14px}
+.card h3{font-size:14px;margin-bottom:12px}
+#nav button{height:38px;border-radius:10px}
+#nav button:hover{background:#f5f7fa}
+#nav button.on{background:var(--acc-soft);color:var(--acc);font-weight:600}
+.navsec{text-transform:uppercase;letter-spacing:1px;color:#98a2b3;font-size:10px}
+.sbrand{padding-bottom:14px}
+.kpis .kpi,.kpi{border-radius:12px}
+.tag{border-radius:6px}
+.prow{border-radius:12px;border:1px solid #eceef2;box-shadow:0 1px 2px rgba(16,24,40,.03)}
+/* collapsible sidebar */
+.side-toggle{width:34px;height:34px;border:1px solid #e6e8ed;background:#fff;border-radius:9px;color:#475467;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
+.side-toggle:hover{background:#f5f7fa}
+.side-toggle svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+body.side-collapsed #side{width:64px;flex-basis:64px;padding:16px 8px 10px}
+body.side-collapsed #side .sbrand b,body.side-collapsed #side .sbrand span,body.side-collapsed .navsec,body.side-collapsed #nav button span,body.side-collapsed #who span{display:none}
+body.side-collapsed #nav button{justify-content:center;padding:0}
+body.side-collapsed .sbrand{justify-content:center}
+body.side-collapsed .sfoot{flex-direction:column}
+/* top user */
+.tuser{display:flex;align-items:center;gap:8px;flex:0 0 auto;padding:2px 6px}
+.tuser .tav{width:30px;height:30px;border-radius:50%;background:linear-gradient(140deg,var(--acc-g3),var(--acc-g2));color:#fff;font-size:12px;font-weight:700;display:inline-flex;align-items:center;justify-content:center}
+.tuser .tname{font-size:12.5px;color:#475467;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:900px){.tuser .tname{display:none}.side-toggle{display:none}}
+/* stage kanban */
+.projseg{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
+.kboard{display:flex;gap:12px;overflow-x:auto;padding:2px 2px 10px;align-items:flex-start}
+.kcol{flex:0 0 236px;background:#f8f9fb;border:1px solid #eceef2;border-radius:12px;padding:10px;min-height:100px}
+.kcol h4{margin:0 0 8px;font-size:12.5px;color:#475467;display:flex;align-items:center;justify-content:space-between;gap:6px}
+.kcol h4 b{background:#fff;border:1px solid #e6e8ed;border-radius:999px;padding:0 7px;font-size:11px;color:#667085}
+.kcard{background:#fff;border:1px solid #eceef2;border-radius:10px;padding:9px 10px;margin-bottom:8px;cursor:pointer;box-shadow:0 1px 2px rgba(16,24,40,.03)}
+.kcard:hover{border-color:var(--acc);box-shadow:0 2px 8px rgba(47,107,255,.12)}
+.kcard .kt{font-size:12.5px;font-weight:600;color:#101828;line-height:1.4}
+.kcard .ks{font-size:11.5px;color:#667085;margin-top:4px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.kcard .ks .risk{color:#b42318;font-weight:600}
+.kempty{font-size:11.5px;color:#98a2b3;padding:4px 2px}
+/* finance unassigned pager */
+.finbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 10px}
+.finbar input{flex:1;min-width:160px}
+
 </style>
 </head>
 <body>
@@ -752,6 +797,7 @@ td{font-variant-numeric:tabular-nums}
   </aside>
   <div id="main">
     <header id="top">
+      <button class="side-toggle" id="sideToggle" onclick="toggleSide()" aria-label="折叠菜单" title="折叠/展开菜单"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       <span class="mbrand"><span class="logo"><svg viewBox="0 0 24 24"><path d="M12 4.3 19.1 8.4v7.1L12 19.7 4.9 15.5v-7.1z"/><path d="M12 4.3v15.4"/><path d="M4.9 8.4 12 12.6 19.1 8.4"/></svg></span><b id="mName">keflow</b></span>
       <span class="sp"></span>
       <span class="tsearch"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
@@ -763,6 +809,7 @@ td{font-variant-numeric:tabular-nums}
       <button class="bell" id="msgBell" onclick="openMsgCenter()" aria-label="消息" title="消息">
         <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
         <span id="msgBellN" class="nbd zero">0</span></button>
+      <span class="tuser" title="我的账号"><span class="tav" id="tAv"></span><span class="tname" id="tName"></span></span>
       <button class="sm pri" id="btnNew" onclick="openNew()">＋ 新客户</button>
     </header>
     <main id="view"></main>
@@ -839,12 +886,16 @@ function greet(){
   if(h<6) return '凌晨好'; if(h<11) return '早上好'; if(h<14) return '中午好'; if(h<18) return '下午好'; return '晚上好';
 }
 function navTabs(){
-  return TABS.filter(([k])=> k==='home' || k==='list' || k==='proj' || k==='warn'
-    ? true
-    : k==='stats' ? hasPerm('stats.view')
-    : k==='finance' ? (hasPerm('finance.view')||hasPerm('finance.refund')||hasPerm('finance.approve'))
-    : k==='admin' ? (hasPerm('user.manage')||hasPerm('role.manage')||hasPerm('audit.view')||hasPerm('stats.view'))
-    : true);
+  const any = (...ks) => ks.some(k => hasPerm(k));
+  return TABS.filter(([k]) => {
+    if (k === 'home') return true;
+    if (k === 'list' || k === 'warn') return any('cust.view_all','cust.create','cust.edit','fu.other','cust.assign','cust.pool','cust.phone','cust.claim');
+    if (k === 'proj') return any('project.view_all','project.create','project.edit','project.advance','project.drawing','project.close','issue.handle','issue.assign','issue.review','issue.close');
+    if (k === 'stats') return hasPerm('stats.view');
+    if (k === 'finance') return any('finance.view','finance.refund','finance.approve');
+    if (k === 'admin') return any('user.manage','role.manage','audit.view');
+    return true;
+  });
 }
 
 async function api(path, opt){
@@ -876,10 +927,19 @@ function render(){
   else if(S.tab==='finance') viewFinance(v);
   else if(S.tab==='admin') viewAdmin(v); }
   const w = $('#who'); if(w) w.textContent = (S.me.name||'') + (S.roles[S.me.role] && S.roles[S.me.role]!==S.me.name ? ' · '+S.roles[S.me.role] : '');
+  if(typeof paintTopUser==='function') paintTopUser();
   if(typeof paintBell==='function') paintBell();
   if(typeof paintMsgBell==='function') paintMsgBell();
 }
 
+function toggleSide(){ document.body.classList.toggle('side-collapsed'); try{ localStorage.setItem('sideCollapsed', document.body.classList.contains('side-collapsed') ? '1' : '0'); }catch(e){} }
+try{ if(localStorage.getItem('sideCollapsed')==='1') document.body.classList.add('side-collapsed'); }catch(e){}
+function paintTopUser(){
+  const nm = (S.me && S.me.name) || '';
+  const av = document.getElementById('tAv'), tn = document.getElementById('tName');
+  if(av) av.textContent = nm ? nm.slice(0,1) : '?';
+  if(tn) tn.textContent = nm;
+}
 async function boot(){
   try{
     const me = await api('/me?dash=1');
@@ -934,7 +994,7 @@ function ensureApp(){
   if(_appP) return _appP;
   _appP = new Promise((res, rej)=>{
     const sc = document.createElement('script');
-    sc.src = '/app.js?v=25';
+    sc.src = '/app.js?v=26';
 
 sc.onload = ()=>{ res(); const iss = document.createElement('script'); iss.src = '/issues.js'; document.head.appendChild(iss); };
     sc.onerror = ()=>{ _appP = null; rej(new Error('应用脚本加载失败，请刷新重试')); };
