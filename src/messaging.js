@@ -61,6 +61,50 @@ async function usersByRole(env, roleKeys) {
 
 const canSeeAllProjects = (me) => !!(me?.perms && me.perms["project.view_all"]);
 
+/**
+ * 逾期扫描（由容器 cron 每小时调用）：找出逾期未关闭的工单，给当前负责人发提醒、给主管发汇总。
+ * 用 event_key 按「工单+日期」去重，同一天不重复催；转派/办完后负责人变了就催新负责人。
+ * 返回 { issues, projects } 命中数量，便于日志。
+ */
+export async function scanOverdue(env) {
+  const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10); // 北京日期
+  let nIssue = 0;
+  try {
+    // 逾期工单：有截止日、未关闭、截止日 < 今天
+    const due = (await q(env.DB, `SELECT i.id,i.project_id,i.type,i.assignee_id,i.due_at,p.name project_name,c.name cname
+      FROM issues i JOIN projects p ON p.id=i.project_id JOIN customers c ON c.id=p.customer_id
+      WHERE i.status<>'closed' AND i.due_at IS NOT NULL AND substr(i.due_at,1,10) < ?`, today).all()).results || [];
+    for (const it of due) {
+      if (!it.assignee_id) continue;
+      const ok = await notify(env, { to_id: it.assignee_id, kind: "issue_overdue", project_id: it.project_id, issue_id: it.id,
+        title: `逾期：${it.cname || ""} · ${it.project_name || ""}`,
+        body: `「${it.type}」已过处理期限（${String(it.due_at).slice(0, 10)}），请尽快处理或转派`,
+        next_step: "处理或转派", event_key: `issue_overdue:${it.id}:${it.assignee_id}:${today}` });
+      if (ok) nIssue++;
+    }
+    // 逾期项目节点：计划日已过、未完成
+    const nodes = (await q(env.DB, `SELECT n.project_id, MIN(substr(n.planned_at,1,10)) plan_at, p.name project_name, p.assignee_id, c.name cname
+      FROM project_nodes n JOIN projects p ON p.id=n.project_id JOIN customers c ON c.id=p.customer_id
+      WHERE n.done_at IS NULL AND n.planned_at IS NOT NULL AND substr(n.planned_at,1,10) < ? AND p.status='active'
+      GROUP BY n.project_id`, today).all()).results || [];
+    for (const nd of nodes) {
+      if (!nd.assignee_id) continue;
+      await notify(env, { to_id: nd.assignee_id, kind: "node_overdue", project_id: nd.project_id,
+        title: `计划已过：${nd.cname || ""} · ${nd.project_name || ""}`,
+        body: `有一项计划（${nd.plan_at}）仍未登记完成`, next_step: "登记完成或改期",
+        event_key: `node_overdue:${nd.project_id}:${nd.assignee_id}:${today}` });
+    }
+    // 汇总通知主管（owner/manager）：今日逾期工单总数
+    if (nIssue > 0) {
+      const mgrs = await usersByRole(env, ["owner", "manager"]);
+      for (const u of mgrs) await notify(env, { to_id: u.id, kind: "overdue_digest",
+        title: `今日逾期工单 ${nIssue} 条`, body: `有 ${nIssue} 条工单已过处理期限，请关注`, next_step: "查看",
+        event_key: `overdue_digest:${today}:${u.id}` });
+    }
+  } catch { /* 扫描失败不影响主流程 */ }
+  return { issues: nIssue, projects: nodes?.length || 0 };
+}
+
 export async function messageRoutes(ctx) {
   const { env, url, p, m, me, body, can, bad, json, loadRoles } = ctx;
 

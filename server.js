@@ -9,6 +9,7 @@ import worker from "./src/index.js";
 import { D1Database } from "./adapter/db.js";
 import { createStatic } from "./adapter/static.js";
 import { ensureDatabase } from "./adapter/init.js";
+import { scanOverdue } from "./src/messaging.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
@@ -48,6 +49,12 @@ cron.schedule("10 1 * * *", async () => {
 
 cron.schedule("15 3 * * *", async () => {
   try { await backup(); } catch (e) { console.error("[cron] 备份失败:", e); }
+}, { timezone: "Asia/Shanghai" });
+
+/* 逾期提醒：每小时整点扫一遍逾期工单/节点，给负责人发消息、给主管发汇总 */
+cron.schedule("0 * * * *", async () => {
+  try { const r = await scanOverdue(env); if (r.issues || r.projects) console.log(`[cron] 逾期扫描 工单 ${r.issues} 项目 ${r.projects}`); }
+  catch (e) { console.error("[cron] 逾期扫描失败:", e); }
 }, { timezone: "Asia/Shanghai" });
 
 /* ---- Node req -> Fetch Request ---- */

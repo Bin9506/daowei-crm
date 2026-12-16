@@ -180,6 +180,7 @@ const PERM_DEF = [
   { g: "交付", k: "project.advance", n: "推进交付阶段" },
   { g: "交付", k: "project.correct", n: "更正阶段", d: "跳阶或回退，须填原因" },
   { g: "交付", k: "project.drawing", n: "发布确认图纸版本" },
+  { g: "交付", k: "project.close", n: "结案", d: "验收完成后结案（须填验收记录，且无未关闭问题）" },
   { g: "交付", k: "project.cancel", n: "取消交付项目" },
   { g: "问题单", k: "issue.assign", n: "派单 / 转派" },
   { g: "问题单", k: "issue.handle", n: "接单 / 处理 / 提交复核", d: "被指派的人默认可以" },
@@ -194,7 +195,7 @@ const DEFAULT_PERMS = {
   manager: { "cust.view_all": 1, "cust.create": 1, "cust.edit": 1, "cust.edit_other": 1, "cust.phone": 1,
     "fu.other": 1, "deal.quote": 1, "deal.pay": 1, "deal.deliver": 1, "cust.assign": 1, "cust.pool": 1,
     "cust.claim": 1, "cust.del": 0, "stats.view": 1, "audit.view": 0, "user.manage": 0, "role.manage": 0,
-    "project.view_all": 1, "project.create": 1, "project.edit": 1, "project.advance": 1, "project.correct": 1, "project.drawing": 1, "project.cancel": 1,
+    "project.view_all": 1, "project.create": 1, "project.edit": 1, "project.advance": 1, "project.correct": 1, "project.drawing": 1, "project.cancel": 1, "project.close": 1,
     "issue.assign": 1, "issue.handle": 1, "issue.review": 1, "issue.close": 1 },
   sales: { "cust.view_all": 0, "cust.create": 1, "cust.edit": 1, "cust.edit_other": 0, "cust.phone": 1,
     "fu.other": 0, "deal.quote": 1, "deal.pay": 1, "deal.deliver": 0, "cust.assign": 0, "cust.pool": 0,
@@ -246,6 +247,8 @@ async function loadRoles(env, fresh) {
     for (const k of Object.keys(ov)) if (m[k] && !PERM_LOCKED.includes(k)) m[k].perms = normPerms(ov[k], DEFAULT_PERMS[k]);
   } catch {}
   for (const k of PERM_LOCKED) if (m[k]) m[k].perms = allPerms();
+  // 管家负责收尾结案：默认给管家「结案」权限（仍受结案条件约束：验收完成 + 无未关闭问题）
+  if (m.butler) m.butler.perms["project.close"] = 1;
   if (firstRun) await saveRoles(env, m);
   ROLES_CACHE = { at: now, val: m };
   return m;

@@ -9,8 +9,8 @@ const DEFAULT_WORKFLOW = {
     { key: "detail",     name: "深化中",     role: "detail", require: "drawing" },
     { key: "drawing_ok", name: "图纸已确认", role: "detail" },
     { key: "ordered",    name: "已下单",     role: "detail" },
-    { key: "shipping",   name: "待到货",     role: "butler" },
-    { key: "arrived",    name: "已到货",     role: "butler" },
+    { key: "shipping",   name: "待到货",     role: "hw" },
+    { key: "arrived",    name: "已到货",     role: "hw" },
     { key: "installing", name: "待安装",     role: "butler" },
     { key: "installed",  name: "已安装",     role: "butler" },
     { key: "accepted",   name: "已验收",     role: "butler" },
@@ -150,13 +150,37 @@ export async function projectRoutes(ctx) {
     const pr = await loadProject(env, me, Number(mm[1]), can);
     if (!pr) return bad("项目不存在，或你没有权限查看", 404);
     const wf = parseWf(pr.workflow) || await workflow(env);
-    const [nodes, atts, issues] = await Promise.all([
+    const [nodes, atts, issues, accepts] = await Promise.all([
       q("SELECT * FROM project_nodes WHERE project_id=? ORDER BY id DESC", pr.id).all(),
       q("SELECT id,kind,version,key,mime,size,note,uploaded_name,created_at FROM attachments WHERE entity='project' AND entity_id=? ORDER BY id DESC", pr.id).all(),
       q("SELECT i.id,i.type,i.descr,i.status,i.assignee_id,i.due_at,i.part,i.qty,u.name assignee_name FROM issues i LEFT JOIN users u ON u.id=i.assignee_id WHERE i.project_id=? ORDER BY i.id DESC", pr.id).all(),
+      q("SELECT * FROM acceptances WHERE project_id=? ORDER BY id DESC", pr.id).all(),
     ]);
     return json({ project: { ...pr, stage_name: stageName(wf, pr.stage), stage_index: idxOf(wf, pr.stage) }, workflow: wf,
-      nodes: nodes.results || [], attachments: atts.results || [], issues: issues.results || [] });
+      nodes: nodes.results || [], attachments: atts.results || [], issues: issues.results || [], acceptances: accepts.results || [] });
+  }
+  /* 登记验收记录（结案前必须有一条） */
+  if ((mm = p.match(/^\/projects\/(\d+)\/acceptance$/)) && m === "POST") {
+    const pr = await loadProject(env, me, Number(mm[1]), can);
+    if (!pr) return bad("项目不存在，或你没有权限查看", 404);
+    if (!can(me, "project.edit") && !can(me, "project.close")) return bad("当前角色没有登记验收的权限", 403);
+    const b = await body();
+    const result = String(b.result || "").trim().slice(0, 500);
+    if (!result) return bad("请填写验收结果");
+    const hasLegacy = b.has_legacy ? 1 : 0;
+    const legacyNote = String(b.legacy_note || "").trim().slice(0, 300);
+    if (hasLegacy && !legacyNote) return bad("带遗留问题请写明遗留说明");
+    const now = nowCN();
+    const r = await q(`INSERT INTO acceptances(project_id,at,confirmed_by,result,has_legacy,legacy_note,photo_key,by_id,by_name,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`, pr.id, String(b.at || "").slice(0, 10) || now.slice(0, 10), String(b.confirmed_by || "").trim().slice(0, 40) || null,
+      result, hasLegacy, legacyNote || null, String(b.photo_key || "").trim() || null, me.id, me.name, now).run();
+    await audit(env, me, "project", pr.id, "acceptance", "", result, legacyNote);
+    try { const { emitEvent } = await import("./messaging.js");
+      await emitEvent(env, { entity: "project", entity_id: pr.id, project_id: pr.id, customer_id: pr.customer_id,
+        actor_id: me.id, actor_name: me.name, actor_role: me.role, action: "acceptance",
+        summary: `登记验收：${result}` + (hasLegacy ? `（遗留：${legacyNote}）` : ""), risk: hasLegacy ? 1 : 0, created_at: now });
+    } catch { }
+    return json({ ok: true, id: Number(r.meta.last_row_id) });
   }
   if ((mm = p.match(/^\/projects\/(\d+)$/)) && m === "PATCH") {
     const pr = await loadProject(env, me, Number(mm[1]), can);
@@ -200,8 +224,15 @@ export async function projectRoutes(ctx) {
     if (!forward && !String(b.reason || "").trim()) return bad("跳阶或回退必须填写原因");
     if (!forward && !can(me, "project.advance")) return bad("当前角色没有「推进阶段」权限", 403);
     if (forward && !can(me, "project.advance")) return bad("当前角色没有「推进阶段」权限", 403);
+    // 推进到已验收/结案这一步需要「结案」权限（管家默认具备）
+    if (forward && ti === wf.stages.length - 1 && !can(me, "project.close") && !can(me, "project.correct")) return bad("当前角色没有「结案」权限", 403);
     const last0 = ti === wf.stages.length - 1;
-    if (last0) { const o = await q("SELECT COUNT(*) n FROM issues WHERE project_id=? AND status<>'closed'", pr.id).first(); if (o.n > 0) return bad(`还有 ${o.n} 个问题单没关闭，不能结案`); }
+    if (last0) {
+      const o = await q("SELECT COUNT(*) n FROM issues WHERE project_id=? AND status<>'closed'", pr.id).first();
+      if (o.n > 0) return bad(`还有 ${o.n} 个问题单没关闭，不能结案`);
+      const ac = await q("SELECT COUNT(*) n FROM acceptances WHERE project_id=?", pr.id).first();
+      if (!ac.n) return bad("结案前请先登记验收记录（验收时间、确认人、结果）");
+    }
     const need = wf.stages[from]?.require;
     if (forward && need === "drawing" && !(await q("SELECT id FROM attachments WHERE entity='project' AND entity_id=? AND kind='drawing'", pr.id).first()))
       return bad(`「${stageName(wf, pr.stage)}」阶段必须先上传确认图纸及版本，才能推进`);
@@ -215,6 +246,19 @@ export async function projectRoutes(ctx) {
     await q("INSERT INTO project_nodes(project_id,kind,note,from_stage,to_stage,reason,actor_id,actor_name,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
       pr.id, forward ? "stage" : "correct", note || null, pr.stage, to, reason || null, me.id, me.name, now).run();
     await audit(env, me, "project", pr.id, forward ? "stage" : "correct", stageName(wf, pr.stage), stageName(wf, to), reason || note);
+    // 自动双推：推进到「到货类」阶段（该阶段默认岗位=后端 hw）时，若选了后端的人，自动生成一条「到货/五金」工单派给他，
+    // 这样深化下单完成 → 管家接送装（主负责人）+ 后端接到货工单 同时亮起。
+    const hwAssignee = Number(b.hw_assignee_id) || 0;
+    let autoIssueId = 0;
+    try {
+      if (forward && wf.stages[ti]?.role === "hw" && hwAssignee && (await q("SELECT id FROM users WHERE id=? AND active=1", hwAssignee).first())) {
+        const ir = await q(`INSERT INTO issues(project_id,type,descr,status,assignee_id,created_by,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?)`, pr.id, "到货/五金", `待跟进到货/五金（${stageName(wf, to)}）`, "assigned", hwAssignee, me.id, now, now).run();
+        autoIssueId = Number(ir.meta.last_row_id);
+        await q("INSERT INTO issue_logs(issue_id,action,actor_id,actor_name,note,from_status,to_status,created_at) VALUES(?,?,?,?,?,?,?,?)",
+          autoIssueId, "create", me.id, me.name, "下单完成自动派给后端", null, "assigned", now).run();
+      }
+    } catch { /* 自动工单失败不影响推进 */ }
     // 事件 + 通知下一个岗位的人
     try {
       const { emitEvent, notify } = await import("./messaging.js");
@@ -228,8 +272,13 @@ export async function projectRoutes(ctx) {
           title: `${pr.name} → ${stageName(wf, to)}`, body: `${me.name} 把「${pr.name}」推进到「${stageName(wf, to)}」，下一步：${nextStep}`,
           next_step: "推进 / 处理", event_key: `project_advance:${pr.id}:${to}:${assignee}:${now}` });
       }
+      if (autoIssueId && hwAssignee) {
+        await notify(env, { to_id: hwAssignee, kind: "issue_pending", project_id: pr.id, issue_id: autoIssueId,
+          title: `${pr.name} · 到货/五金`, body: `${me.name} 下单完成，请跟到货/补件`, next_step: "接单",
+          event_key: `auto_hw:${autoIssueId}:${hwAssignee}` });
+      }
     } catch { /* 事件/通知失败不影响主流程 */ }
-    return json({ ok: true, stage: to });
+    return json({ ok: true, stage: to, auto_issue_id: autoIssueId || null });
   }
 
   /* ---------- 送货 / 安装 计划与完成、备注 ---------- */

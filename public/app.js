@@ -1546,7 +1546,7 @@ async function projTab(t){
     </div>
     <div class="steps">${st.map((s,i)=>`<div class="st ${i<ci?'done':i===ci?'cur':''}"><i>${i<ci?'✓':i+1}</i>${esc(s.name)}</div>`).join('')}</div>
     <p class="hint" style="margin:6px 0 0;line-height:1.7">负责人 ${esc(p.owner_name||'—')} · 下一步 ${esc(p.next_step||'—')}${p.assignee_name?' · '+esc(p.assignee_name):''}${p.due_date?' · 约定交付 '+esc(p.due_date):''}</p>
-    <div class="ctabs">${[['info','交接资料'],['log','进度记录',d.nodes.length],['draw','确认图纸',d.attachments.length],['issue','问题单',d.issues.length]].map(([k,n,c])=>`<button class="${t===k?'on':''}" onclick="projTab('${k}')">${n}${c?`<i>${c}</i>`:''}</button>`).join('')}</div>
+    <div class="ctabs">${[['info','交接资料'],['log','进度记录',d.nodes.length],['draw','确认图纸',d.attachments.length],['issue','问题单',d.issues.length],['accept','验收',d.acceptances?d.acceptances.length:0]].map(([k,n,c])=>`<button class="${t===k?'on':''}" onclick="projTab('${k}')">${n}${c?`<i>${c}</i>`:''}</button>`).join('')}</div>
   </div>`;
   let body = '';
   if (t === 'info') {
@@ -1589,6 +1589,25 @@ async function projTab(t){
         <div><label>变更原因 / 说明</label><input id="dwNote" placeholder="${p.drawing_version?'如：柜体深度改为 550':'如：首版确认图'}"></div>
         <div class="btncell"><button class="sm pri" onclick="uploadDrawing()">发布</button></div>
       </div>`:''}
+    </div>`;
+  } else if (t === 'accept') {
+    const acs = d.acceptances || [];
+    const canAcc = (hasPerm('project.edit') || hasPerm('project.close')) && active;
+    body = `<div class="card" style="margin-bottom:12px"><h3>验收记录 · ${acs.length}</h3>
+      ${acs.map(a=>`<div class="tl-item"><div class="th"><b>${esc(a.result)}</b><span>${esc(a.at||'')} · ${esc(a.confirmed_by||'')}</span></div>
+        ${a.has_legacy?`<p class="tc" style="color:#b42318">遗留问题：${esc(a.legacy_note||'')}</p>`:''}
+        ${a.photo_key?`<a href="/api/file?key=${encodeURIComponent(a.photo_key)}" target="_blank"><img class="thumb" src="/api/file?key=${encodeURIComponent(a.photo_key)}"></a>`:''}
+      </div>`).join('')||emptyBox('还没有验收记录')}
+      ${canAcc?`<div class="row" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line2)">
+        <div><label>验收时间</label><input id="acAt" type="date"></div>
+        <div><label>确认人</label><input id="acBy" placeholder="客户/签字人"></div>
+        <div><label>验收结果 *</label><input id="acResult" placeholder="如：整体验收通过"></div>
+        <div><label>凭证照片</label><input id="acFile" type="file" accept="image/*"></div>
+      </div>
+      <label style="display:flex;align-items:center;gap:6px;margin-top:8px"><input type="checkbox" id="acLegacy" onchange="$('#acLegacyNote').style.display=this.checked?'':'none'"> 带遗留问题</label>
+      <input id="acLegacyNote" placeholder="遗留问题说明（带遗留时必填）" style="display:none">
+      <div style="margin-top:10px"><button class="sm pri" onclick="addAcceptance()">登记验收</button></div>`:''}
+      ${!active?'<p class="hint" style="margin-top:8px">项目已取消，不能登记验收。</p>':''}
     </div>`;
   } else {
     body = (typeof issueListHtml === 'function') ? issueListHtml(d) : '<div class="card"><h3>问题单</h3><p class="hint">问题单组件未加载，请刷新页面。</p></div>';
@@ -1637,12 +1656,14 @@ async function saveProj(){ const p=S.cache.proj.project; try{ await api('/projec
 function askCancelProj(){ const p=S.cache.proj.project; openModal(`<div class="mhead"><h3>取消项目</h3></div><p class="hint">取消后保留全部历史记录，不能再推进。</p><label>取消原因 *</label><input id="cpReason"><div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="cancelProjGo()">确认取消</button><button class="ghost" onclick="projTab('info')">返回</button></div>`); }
 async function cancelProjGo(){ const p=S.cache.proj.project; try{ await api('/projects/'+p.id+'/cancel',{method:'POST',body:JSON.stringify({reason:$('#cpReason').value})}); toast('项目已取消','ok'); await openProj(p.id); }catch(e){ toast(e.message,'bad'); } }
 function askAdvance(){ const d=S.cache.proj, p=d.project, next=d.workflow.stages[p.stage_index+1]; const isLast=p.stage_index+1===d.workflow.stages.length-1;
+  const toArrival = next.role==='hw';  // 进入「到货类」阶段：自动双推（管家+后端）
   openModal(`<div class="mhead"><h3>推进到「${esc(next.name)}」</h3></div>
-    ${isLast?'<p class="hint">这是最后一个阶段。</p>':`<div class="row"><div><label>下一步责任人 *</label>${userSel('adAssignee',p.assignee_id,[next.role].filter(Boolean))}</div><div><label>下一步要做什么</label><input id="adStep" value="${esc(next.name)}"></div></div>`}
+    ${isLast?'<p class="hint">这是最后一个阶段。结案前须验收完成且无未关闭问题。</p>':`<div class="row"><div><label>下一步责任人 *</label>${userSel('adAssignee',p.assignee_id,toArrival?[]:[next.role].filter(Boolean))}</div><div><label>下一步要做什么</label><input id="adStep" value="${esc(next.name)}"></div></div>`}
+    ${toArrival?`<div class="row"><div><label>同时派给的「后端」（跟到货/五金）*</label>${userSel('adHw',0,['hw'])}</div></div><p class="hint" style="margin:-4px 0 8px">下单完成后，管家接送装、后端接「到货/五金」工单，两边同时亮起。</p>`:''}
     <label>备注</label><input id="adNote" placeholder="可填交接说明、现场情况">
     <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="advanceGo()">确认推进</button><button class="ghost" onclick="projTab('log')">返回</button></div>`); }
-async function advanceGo(){ const p=S.cache.proj.project, d=S.cache.proj, next=d.workflow.stages[p.stage_index+1]; const isLast=p.stage_index+1===d.workflow.stages.length-1;
-  try{ await api('/projects/'+p.id+'/stage',{method:'POST',body:JSON.stringify({to:next.key,assignee_id:isLast?0:Number($('#adAssignee')?.value||0),next_step:$('#adStep')?.value,note:$('#adNote').value})}); toast('已推进','ok'); await openProj(p.id); projTab('log'); }catch(e){ toast(e.message,'bad'); } }
+async function advanceGo(){ const p=S.cache.proj.project, d=S.cache.proj, next=d.workflow.stages[p.stage_index+1]; const isLast=p.stage_index+1===d.workflow.stages.length-1; const toArrival=next.role==='hw';
+  try{ const r=await api('/projects/'+p.id+'/stage',{method:'POST',body:JSON.stringify({to:next.key,assignee_id:isLast?0:Number($('#adAssignee')?.value||0),hw_assignee_id:toArrival?Number($('#adHw')?.value||0):0,next_step:$('#adStep')?.value,note:$('#adNote').value})}); toast(r.auto_issue_id?'已推进，已同时派给后端跟到货':'已推进','ok'); await openProj(p.id); projTab('log'); }catch(e){ toast(e.message,'bad'); } }
 function askCorrect(){ const d=S.cache.proj, p=d.project; openModal(`<div class="mhead"><h3>更正阶段</h3></div><p class="hint">跳阶或回退会记入记录，必须写原因。</p>
   <div class="row"><div><label>改为</label><select id="coTo">${d.workflow.stages.map(s=>`<option value="${s.key}" ${s.key===p.stage?'selected':''}>${esc(s.name)}</option>`).join('')}</select></div><div><label>下一步责任人</label>${userSel('coAssignee',p.assignee_id)}</div></div>
   <label>原因 *</label><input id="coReason"><div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="correctGo()">确认更正</button><button class="ghost" onclick="projTab('log')">返回</button></div>`); }
@@ -1653,6 +1674,15 @@ function askNode(kind){ const N={shipping:['送货','计划送货日期'],instal
 async function nodeGo(kind){ const p=S.cache.proj.project; try{ await api('/projects/'+p.id+'/nodes',{method:'POST',body:JSON.stringify({kind,planned_at:$('#ndPlan')?.value,done_at:$('#ndDone')?.value,note:$('#ndNote').value})}); toast('已登记','ok'); await openProj(p.id); projTab('log'); }catch(e){ toast(e.message,'bad'); } }
 async function uploadDrawing(){ const p=S.cache.proj.project; const f=$('#dwFile').files[0]; if(!f){ toast('请选择图纸图片','bad'); return; }
   try{ toast('上传中…'); const key=await upPhoto(f,p.customer_id); await api('/projects/'+p.id+'/drawings',{method:'POST',body:JSON.stringify({key,note:$('#dwNote').value})}); toast('图纸已发布','ok'); await openProj(p.id); projTab('draw'); }catch(e){ toast(e.message,'bad'); } }
+async function addAcceptance(){ const p=S.cache.proj.project; const result=($('#acResult').value||'').trim();
+  if(!result){ toast('请填验收结果','bad'); return; }
+  const has_legacy=$('#acLegacy').checked, legacy_note=has_legacy?($('#acLegacyNote').value||'').trim():'';
+  if(has_legacy&&!legacy_note){ toast('带遗留问题请写明说明','bad'); return; }
+  const f=$('#acFile').files[0];
+  try{ let photo_key=null; if(f){ toast('上传凭证…'); photo_key=await upPhoto(f,p.customer_id); }
+    await api('/projects/'+p.id+'/acceptance',{method:'POST',body:JSON.stringify({at:$('#acAt').value,confirmed_by:$('#acBy').value.trim(),result,has_legacy,legacy_note,photo_key})});
+    toast('验收已登记','ok'); await openProj(p.id); projTab('accept');
+  }catch(e){ toast(e.message,'bad'); } }
 
 /* ================= 站内消息中心 ================= */
 async function paintMsgBell(){
