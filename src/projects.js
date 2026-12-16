@@ -51,7 +51,7 @@ const dueAfter = (days) => {
   return d.toISOString().slice(0, 10);
 };
 // 推荐岗位（自定义角色 key → 名称），「载入推荐模板」时缺哪个建哪个
-export const TEMPLATE_ROLES = [["gm", "总经理"], ["scheme", "方案"], ["detail", "深化"], ["hw", "后端"], ["butler", "管家"]];
+export const TEMPLATE_ROLES = [["gm", "总经理"], ["scheme", "方案"], ["detail", "深化"], ["hw", "后端"], ["butler", "管家"], ["finance", "财务"]];
 // 各岗位的默认权限（在 sales 基线上叠加）：让六岗位流程开箱即用
 export const ROLE_PRESETS = {
   scheme: { "project.advance": 1, "issue.handle": 1 },
@@ -109,7 +109,7 @@ export async function projectRoutes(ctx) {
     if (!can(me, "role.manage")) return bad("只有老板或有授权的管理员能修改交付流程", 403);
     const roles = await loadRoles(env, true);
     const created = [];
-    const baseOf = { gm: "manager" };
+    const baseOf = { gm: "manager", finance: "finance" };
     for (const [key, name] of TEMPLATE_ROLES) if (!roles[key]) {
       const base = DEFAULT_PERMS[baseOf[key] || "sales"] || DEFAULT_PERMS.sales || {};
       roles[key] = { key, name, builtin: 0, perms: { ...base, ...(ROLE_PRESETS[key] || {}) } };
@@ -237,6 +237,7 @@ export async function projectRoutes(ctx) {
     const str = (k, col, max) => { if (b[k] !== undefined) { sets.push(`${col}=?`); args.push(String(b[k]).trim().slice(0, max) || null); } };
     str("name", "name", 40); str("install_address", "install_address", 120); str("ref_no", "ref_no", 40); str("due_date", "due_date", 10); str("handover_note", "handover_note", 500); str("stage_due_at", "stage_due_at", 10); str("stage_due_reason", "stage_due_reason", 200);
     if (b.owner_id !== undefined) { const oid = Number(b.owner_id); if (!(await isActiveEmployee(env, oid))) return bad("负责人不存在或已离职"); sets.push("owner_id=?"); args.push(oid); }
+    if (b.contract_amount !== undefined) { sets.push("contract_amount=?"); args.push(Number(b.contract_amount) || 0); }
     if (!sets.length) return bad("没有要修改的内容");
     sets.push("updated_at=?"); args.push(nowCN());
     await q(`UPDATE projects SET ${sets.join(",")} WHERE id=?`, ...args, pr.id).run();
@@ -291,8 +292,16 @@ export async function projectRoutes(ctx) {
           return bad("结案前请先完成交接确认或上传合同资料（如不适用请勾选归档已确认）");
       }
       // 欠款：有未收金额必须登记原因/跟进人/下次跟进
-      const cust = await q("SELECT deal_amount,paid_amount FROM customers WHERE id=?", pr.customer_id).first();
-      const outstanding = Math.max(0, Number(cust?.deal_amount || 0) - Number(cust?.paid_amount || 0));
+      // 欠款：优先按订单（合同金额 - 本订单已收）；未设合同金额的历史单回退客户总账
+      const contract = Number(pr.contract_amount || 0);
+      let outstanding = 0;
+      if (contract > 0) {
+        const paidRow = await q("SELECT COALESCE(SUM(amount),0) v FROM payments WHERE project_id=?", pr.id).first();
+        outstanding = Math.max(0, contract - Number(paidRow?.v || 0));
+      } else {
+        const cust = await q("SELECT deal_amount,paid_amount FROM customers WHERE id=?", pr.customer_id).first();
+        outstanding = Math.max(0, Number(cust?.deal_amount || 0) - Number(cust?.paid_amount || 0));
+      }
       if (outstanding > 0.5 && !(Number(pr.close_balance_amount) > 0 || String(pr.close_balance_reason || "").trim()))
         return bad(`还有欠款 ¥${outstanding} 未收清，结案前请登记欠款金额/原因/跟进人和下次日期（允许带欠款结案）`);
     }

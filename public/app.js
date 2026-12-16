@@ -1,5 +1,5 @@
-const TABS = [['home','工作台'],['list','客户'],['proj','交付'],['warn','待跟进'],['stats','统计'],['admin','管理']];
-const NAV = [['业务',['home','list','proj','warn']],['分析',['stats']],['系统',['admin']]];
+const TABS = [['home','工作台'],['list','客户'],['proj','交付'],['warn','待跟进'],['stats','统计'],['finance','财务'],['admin','管理']];
+const NAV = [['业务',['home','list','proj','warn']],['分析',['stats']],['财务',['finance']],['系统',['admin']]];
 const POOLTAG = {'正常':'','待跟进':'s2','蓄水池':'s1','无效':'s4'};
 const poolTag = p => POOLTAG[p] || '';
 
@@ -1836,6 +1836,7 @@ const HOME_RECIPE = {
   detail:   { order:['overdue','proj','issue'], projKw:['深化','图纸','下单'], projTitle:'待我深化/出图/下单', issueTitle:'工厂/木作问题' },
   hw:       { order:['overdue','issue','proj'], projKw:['到货','发货','下单'], projTitle:'待跟进的到货/下单', issueTitle:'五金/补件问题' },
   butler:   { order:['overdue','overdueProj','review','proj','issue','submitted'], projTitle:'待我送装/验收', issueTitle:'待我处理的售后', reviewTitle:'待我复核', submittedTitle:'我提交的售后' },
+  finance:  { order:['overdue'] },
 };
 async function renderWorkbench(){
   let w; try{ w=await api('/workbench'); }catch(e){ return ''; }
@@ -1847,8 +1848,12 @@ async function renderWorkbench(){
   const projFn=p=>`<div class="ti" onclick="openProj(${p.id})"><b>${esc(p.cname||'')} · ${esc(p.name)}</b><span>${esc(p.stage)}${p.next_step?' · '+esc(p.next_step):''}${p.due_date?' · 约定 '+esc(p.due_date):''}${p.plan_at?' · 计划 '+esc(p.plan_at):''}</span></div>`;
   const issueFn=i=>`<div class="ti" onclick="openProj(${i.project_id})"><b>${esc(i.cname||'')} · ${esc(i.project_name||'')}</b><span>${esc(i.type)}：${esc(i.descr||'')}${i.due_at?' · 期限 '+esc(i.due_at):''}</span></div>`;
   const transferFn=t=>`<div class="ti" onclick="openTransfer(${t.id})"><b>${esc(t.from_name||'')} → ${esc(t.to_name||'')}</b><span>${esc(t.summary||'')}${t.reason?' · '+esc(t.reason):''}</span></div>`;
+  const finFn=f=>`<div class="ti" onclick="go('finance')"><b>${esc(f.cname||'')} · ${esc(f.name)}</b><span>合同 ¥${money(f.contract_amount)} · 已收 ¥${money(f.paid)} · 欠 ¥${money((f.contract_amount||0)-(f.paid||0))}</span></div>`;
+  const refundFn=r=>`<div class="ti" onclick="go('finance')"><b>${esc(r.customer_name||'')}${r.project_name?' · '+esc(r.project_name):''}</b><span>退款 ¥${money(r.amount)} · ${esc(r.reason||'')} · ${esc(r.requested_name||'')}</span></div>`;
   const pool = {
     transfers:   sec('待我确认的转交', '#0d9488', w.transfers, transferFn),
+    refunds:     sec('待审批退款', '#dc3227', w.refundsPending, refundFn),
+    finance:     sec('待收款/对账', '#0d9488', w.finance, finFn),
     overdue:     sec('逾期待处理', '#dc3227', w.overdue, issueFn),
     overdueProj: sec('逾期未完成的计划', '#dc3227', w.overdueProjects, projFn),
     proj:        sec(rec.projTitle||'待推进的交付', '#2f6bff', projRows, projFn),
@@ -1857,7 +1862,7 @@ async function renderWorkbench(){
     pending:     sec('待派单', '#dc3227', w.pending, issueFn),
     submitted:   sec(rec.submittedTitle||'我提交的', '#0d9488', w.submitted, issueFn),
   };
-  const blocks = pool.transfers + rec.order.map(k=>pool[k]).filter(Boolean).join('');
+  const blocks = pool.transfers + pool.refunds + pool.finance + rec.order.map(k=>pool[k]).filter(Boolean).join('');
   return blocks ? `<div class="card" style="margin-top:12px"><h3>我的待办 <span class="hint" style="font-weight:400">轮到你的活，办完自动消失</span></h3><div class="todo-grid">${blocks}</div></div>` : '';
 }
 
@@ -2005,5 +2010,105 @@ async function handoverRejectGo(hid){
 async function saveClosePrep(id){
   const body={ balance_amount:Number($('#cbAmt').value)||0, balance_reason:($('#cbReason').value||'').trim(), balance_owner_id:Number($('#cbOwner').value)||0, next_follow_at:$('#cbNext').value, archive_ok:!!$('#cbArchive').checked };
   try{ await api('/projects/'+id+'/close-prep',{method:'POST',body:JSON.stringify(body)}); toast('已保存结案准备','ok'); await openProj(id); projTab('accept'); }
+  catch(e){ toast(e.message,'bad'); }
+}
+
+/* ================= 财务 ================= */
+async function viewFinance(v){
+  v.innerHTML = '<p class="hint">加载中…</p>';
+  let d; try{ d = await api('/finance/overview'); }catch(e){ v.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  const canApprove = hasPerm('finance.approve'), canReq = hasPerm('finance.refund') || canApprove, canPay = hasPerm('deal.pay');
+  const sm = d.summary || {};
+  const m2 = n => '¥' + money(n || 0);
+  const projRow = p => `<tr style="--sc:#2f6bff"><td class="t" data-l="客户/订单"><b>${esc(p.customer_name)} · ${esc(p.name)}</b><span class="sub">${p.status==='active'?'进行中':'已取消'}</span></td>
+    <td data-l="合同额">${p.contract_amount?m2(p.contract_amount):'<span class="hint">未设</span>'}</td>
+    <td data-l="已收">${m2(p.paid)}</td>
+    <td data-l="欠款">${p.balance?`<b style="color:var(--bad)">${m2(p.balance)}</b>`:'—'}</td>
+    <td data-l="操作"><span style="display:flex;gap:6px;flex-wrap:wrap">
+      <button class="sm" onclick="finSetContract(${p.id},${p.contract_amount||0})">合同额</button>
+      ${canPay?`<button class="sm pri" onclick="finPayment(${p.id},${p.customer_id})">登记收款</button>`:''}
+      ${canReq?`<button class="sm" onclick="finRefund(${p.id},${p.customer_id})">退款申请</button>`:''}
+      <button class="sm ghost" onclick="finPayments(${p.id})">流水</button></span></td></tr>`;
+  const unRow = u => `<tr style="--sc:#d97706"><td class="t" data-l="客户"><b>${esc(u.customer_name)}</b><span class="sub">${esc(String(u.pay_date||'').slice(0,10))} · ${esc(u.kind||'')} · ${esc(u.method||'')}</span></td>
+    <td data-l="金额">${m2(u.amount)}</td>
+    <td data-l="操作"><button class="sm" onclick="finAssign(${u.id},${u.customer_id})">归属到订单</button></td></tr>`;
+  const rfRow = r => `<tr style="--sc:#7a2fd6"><td class="t" data-l="客户/订单"><b>${esc(r.customer_name||'')}${r.project_name?' · '+esc(r.project_name):''}</b><span class="sub">${esc(r.requested_name||'')} · ${esc((r.created_at||'').slice(5,16).replace('T',' '))}</span></td>
+    <td data-l="金额">${m2(r.amount)}</td>
+    <td data-l="原因">${esc(r.reason||'')}</td>
+    <td data-l="状态">${r.status==='pending'?'待审批':r.status==='approved'?'已批准':r.status==='rejected'?'已拒绝':r.status==='executed'?'已执行':esc(r.status)}</td>
+    <td data-l="操作"><span style="display:flex;gap:6px;flex-wrap:wrap">
+      ${r.status==='pending'&&canApprove?`<button class="sm pri" onclick="finRefundAct(${r.id},'approve')">批准</button><button class="sm danger" onclick="finRefundAct(${r.id},'reject')">拒绝</button>`:''}
+      ${r.status==='approved'&&(canApprove||canReq)?`<button class="sm pri" onclick="finRefundAct(${r.id},'execute')">执行退款</button>`:''}
+    </span></td></tr>`;
+  v.innerHTML = phead('财务', '应收 / 收款 / 退款（最小可见字段）')
+    + `<div class="kpis">
+      ${kpiCard(m2(sm.contracts), '合同总额', KIC.quote, '#2f6bff', '#eef4ff')}
+      ${kpiCard(m2(sm.paid), '已收款', KIC.cash, '#0c9d3f', '#e8f8ee')}
+      ${kpiCard(m2(sm.balance), '欠款', KIC.warn, '#dc3227', '#fff0ee')}
+      ${kpiCard((sm.pendingRefunds||0)+(sm.approvedRefunds||0), '待处理退款', KIC.deal, '#d97706', '#fff5e6')}
+    </div>
+    ${(d.unassigned||[]).length?`<div class="card" style="margin-bottom:12px"><h3>未归属收款 <span class="hint" style="font-weight:400">历史收款未关联订单，不自动猜测，请明确归属</span></h3>
+      <div class="logwrap"><table class="mob"><thead><tr><th>客户</th><th>金额</th><th>操作</th></tr></thead><tbody>${d.unassigned.map(unRow).join('')}</tbody></table></div></div>`:''}
+    ${(d.refunds||[]).length?`<div class="card" style="margin-bottom:12px"><h3>退款申请 <span class="hint" style="font-weight:400">申请 → 审批 → 执行（冲销收款）</span></h3>
+      <div class="logwrap"><table class="mob"><thead><tr><th>客户/订单</th><th>金额</th><th>原因</th><th>状态</th><th>操作</th></tr></thead><tbody>${d.refunds.map(rfRow).join('')}</tbody></table></div></div>`:''}
+    <div class="card"><h3>订单应收 <span class="hint" style="font-weight:400">${(d.projects||[]).length} 单</span></h3>
+      ${(d.projects||[]).length?`<div class="logwrap"><table class="mob"><thead><tr><th>客户/订单</th><th>合同额</th><th>已收</th><th>欠款</th><th>操作</th></tr></thead><tbody>${d.projects.map(projRow).join('')}</tbody></table></div>`:emptyBox('还没有交付项目')}
+    </div>`;
+}
+function finSetContract(id, cur){
+  openModal(`<div class="mhead"><h3>设置合同金额</h3></div><label>合同金额（元）</label><input id="fcAmt" type="number" value="${cur||''}">
+    <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="finSetContractGo(${id})">保存</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
+}
+async function finSetContractGo(id){
+  try{ await api('/finance/contract',{method:'POST',body:JSON.stringify({project_id:id, contract_amount:Number($('#fcAmt').value)||0})}); toast('已保存','ok'); closeModal(); viewFinance($('#view')); }
+  catch(e){ toast(e.message,'bad'); }
+}
+function finPayment(pid, cid){
+  openModal(`<div class="mhead"><h3>登记收款</h3></div>
+    <div class="row"><div><label>金额（元）*</label><input id="fpAmt" type="number"></div>
+    <div><label>日期</label><input id="fpDate" type="date" value="${new Date(Date.now()+8*3600e3).toISOString().slice(0,10)}"></div></div>
+    <div class="row"><div><label>方式</label><select id="fpMethod"><option>银行转账</option><option>微信</option><option>支付宝</option><option>现金</option></select></div>
+    <div><label>类别</label><select id="fpKind"><option>定金</option><option>进度款</option><option>尾款</option><option>收款</option></select></div></div>
+    <label>备注</label><input id="fpNote">
+    <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="finPaymentGo(${pid},${cid})">保存</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
+}
+async function finPaymentGo(pid, cid){
+  const amt = Number($('#fpAmt').value)||0; if(!amt){ toast('金额必填','bad'); return; }
+  try{ await api('/finance/payment',{method:'POST',body:JSON.stringify({project_id:pid, amount:amt, pay_date:$('#fpDate').value, method:$('#fpMethod').value, kind:$('#fpKind').value, note:$('#fpNote').value.trim()})});
+    toast('已登记','ok'); closeModal(); viewFinance($('#view'));
+  }catch(e){ toast(e.message,'bad'); }
+}
+function finRefund(pid, cid){
+  openModal(`<div class="mhead"><h3>发起退款申请</h3></div><label>退款金额（元）*</label><input id="frAmt" type="number">
+    <label>退款原因 *</label><input id="frReason" placeholder="如：多收 / 客户取消部分项目">
+    <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="finRefundGo(${pid},${cid})">提交申请</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
+}
+async function finRefundGo(pid, cid){
+  const amt=Number($('#frAmt').value)||0, reason=($('#frReason').value||'').trim();
+  if(!(amt>0)){ toast('金额必须大于 0','bad'); return; } if(!reason){ toast('请填原因','bad'); return; }
+  try{ await api('/finance/refund-request',{method:'POST',body:JSON.stringify({project_id:pid, customer_id:cid, amount:amt, reason})}); toast('已提交退款申请，等待审批','ok'); closeModal(); viewFinance($('#view')); }
+  catch(e){ toast(e.message,'bad'); }
+}
+async function finRefundAct(id, act){
+  const body = {};
+  if(act==='reject'){ const n=(prompt('拒绝原因')||'').trim(); if(!n){ toast('拒绝请填原因','bad'); return; } body.note = n; }
+  try{ await api('/finance/refunds/'+id+'/'+act,{method:'POST',body:JSON.stringify(body)}); toast('已'+(act==='approve'?'批准':act==='reject'?'拒绝':'执行'),'ok'); viewFinance($('#view')); }
+  catch(e){ toast(e.message,'bad'); }
+}
+async function finPayments(pid){
+  let r; try{ r = await api('/finance/payments?project_id='+pid); }catch(e){ toast(e.message,'bad'); return; }
+  openModal(`<div class="mhead"><h3>收款流水</h3></div>${(r.rows||[]).length?r.rows.map(x=>`<div class="tl-item"><div class="th"><b>¥${money(x.amount)}</b><span>${esc(String(x.pay_date||'').slice(0,10))} · ${esc(x.method||'')} · ${esc(x.kind||'')}</span></div>${x.note?`<p class="tc">${esc(x.note)}</p>`:''}</div>`).join(''):'<p class="hint">暂无收款</p>'}
+    <div style="margin-top:12px"><button class="sm ghost" onclick="closeModal()">关闭</button></div>`);
+}
+async function finAssign(payId, cid){
+  let d; try{ d = await api('/finance/overview'); }catch(e){ toast(e.message,'bad'); return; }
+  const list = (d.projects||[]).filter(p => p.customer_id === cid);
+  if(!list.length){ toast('该客户还没有订单，无法归属','bad'); return; }
+  openModal(`<div class="mhead"><h3>收款归属到订单</h3></div><label>选择订单</label><select id="faProj">${list.map(p=>`<option value="${p.id}">${esc(p.name)}（合同 ${p.contract_amount?'¥'+money(p.contract_amount):'未设'}）</option>`).join('')}</select>
+    <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="finAssignGo(${payId})">确定</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
+}
+async function finAssignGo(payId){
+  const pid = Number($('#faProj').value)||0;
+  try{ await api('/finance/payments/'+payId+'/assign',{method:'POST',body:JSON.stringify({project_id:pid})}); toast('已归属','ok'); closeModal(); viewFinance($('#view')); }
   catch(e){ toast(e.message,'bad'); }
 }

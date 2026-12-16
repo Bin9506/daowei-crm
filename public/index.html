@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
 <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png?v=3">
 <link rel="manifest" href="/manifest.json?v=3">
-<link rel="prefetch" href="/app.js?v=18" as="script" fetchpriority="low">
+<link rel="prefetch" href="/app.js?v=19" as="script" fetchpriority="low">
 <style>
 :root{
   --bg:#f6f7f9; --surface:#ffffff; --line:#e6e8ed; --line2:#f0f1f4;
@@ -842,6 +842,7 @@ function navTabs(){
   return TABS.filter(([k])=> k==='home' || k==='list' || k==='proj' || k==='warn'
     ? true
     : k==='stats' ? hasPerm('stats.view')
+    : k==='finance' ? (hasPerm('finance.view')||hasPerm('finance.refund')||hasPerm('finance.approve'))
     : k==='admin' ? (hasPerm('user.manage')||hasPerm('role.manage')||hasPerm('audit.view')||hasPerm('stats.view'))
     : true);
 }
@@ -872,6 +873,7 @@ function render(){
   else if(S.tab==='proj') viewProj(v);
   else if(S.tab==='list') viewList(v);
   else if(S.tab==='stats') viewStats(v);
+  else if(S.tab==='finance') viewFinance(v);
   else if(S.tab==='admin') viewAdmin(v); }
   const w = $('#who'); if(w) w.textContent = (S.me.name||'') + (S.roles[S.me.role] && S.roles[S.me.role]!==S.me.name ? ' · '+S.roles[S.me.role] : '');
   if(typeof paintBell==='function') paintBell();
@@ -932,7 +934,7 @@ function ensureApp(){
   if(_appP) return _appP;
   _appP = new Promise((res, rej)=>{
     const sc = document.createElement('script');
-    sc.src = '/app.js?v=18';
+    sc.src = '/app.js?v=19';
 
 sc.onload = ()=>{ res(); const iss = document.createElement('script'); iss.src = '/issues.js'; document.head.appendChild(iss); };
     sc.onerror = ()=>{ _appP = null; rej(new Error('应用脚本加载失败，请刷新重试')); };

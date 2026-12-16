@@ -236,7 +236,23 @@ export async function messageRoutes(ctx) {
     }
     // 待我确认的责任转交
     const transfers = (await q(env.DB, `SELECT id,from_name,to_name,summary,reason,created_at FROM transfer_requests WHERE to_user_id=? AND status='pending' ORDER BY id DESC LIMIT 20`, me.id).all()).results || [];
-    return json({ projects, issues: issuesMine, review, pending, overdue, overdueProjects, submitted, transfers,
+    // 财务待办：未收清订单（财务查看/审批可见）+ 待审批退款
+    let finance = [];
+    if (can(me, "finance.view") || can(me, "finance.approve")) {
+      finance = (await q(env.DB, `SELECT p.id,p.name,p.stage,p.contract_amount,c.name cname,
+          COALESCE((SELECT SUM(amount) FROM payments WHERE project_id=p.id),0) paid
+        FROM projects p JOIN customers c ON c.id=p.customer_id
+        WHERE p.status='active' AND COALESCE(p.contract_amount,0)>0
+          AND COALESCE((SELECT SUM(amount) FROM payments WHERE project_id=p.id),0) < p.contract_amount
+        ORDER BY p.id DESC LIMIT 50`).all()).results || [];
+    }
+    let refundsPending = [];
+    if (can(me, "finance.approve")) {
+      refundsPending = (await q(env.DB, `SELECT r.id,r.amount,r.reason,r.requested_name,r.created_at,c.name customer_name,p.name project_name
+        FROM refund_requests r LEFT JOIN customers c ON c.id=r.customer_id LEFT JOIN projects p ON p.id=r.project_id
+        WHERE r.status='pending' ORDER BY r.id DESC LIMIT 50`).all()).results || [];
+    }
+    return json({ projects, issues: issuesMine, review, pending, overdue, overdueProjects, submitted, transfers, finance, refundsPending,
       can: { review: can(me, "issue.review"), assign: can(me, "issue.assign") } });
   }
 

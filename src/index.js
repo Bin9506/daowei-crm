@@ -46,6 +46,7 @@ import { issueRoutes } from "./issues.js";
 import { messageRoutes } from "./messaging.js";
 import { hrRoutes } from "./hr.js";
 import { transferRoutes } from "./transfers.js";
+import { financeRoutes } from "./finance.js";
 const nowCN = () => new Date(Date.now() + 8 * 3600e3).toISOString().replace("Z", "+08:00").slice(0, 19) + "+08:00";
 const dayCN = (d = 0) => new Date(Date.now() + 8 * 3600e3 - d * 86400e3).toISOString().slice(0, 10);
 const json = (o, status = 200, headers = {}) => {
@@ -197,6 +198,9 @@ const PERM_DEF = [
   { g: "问题单", k: "issue.handle", n: "接单 / 处理 / 提交复核", d: "被指派的人默认可以" },
   { g: "问题单", k: "issue.review", n: "复核（通过 / 退回）" },
   { g: "问题单", k: "issue.close", n: "关闭 / 重开问题单" },
+  { g: "财务", k: "finance.view", n: "查看应收/收款（最小字段）", d: "仅客户姓名/订单/合同/已收/欠款/收款流水" },
+  { g: "财务", k: "finance.refund", n: "发起退款申请", d: "不能删除收款、不能自行批准退款" },
+  { g: "财务", k: "finance.approve", n: "审批退款", d: "老板/店长或有审批权的人" },
 ];
 const PERM_KEYS = PERM_DEF.map(x => x.k);
 const allPerms = () => Object.fromEntries(PERM_KEYS.map(k => [k, 1]));
@@ -207,12 +211,18 @@ const DEFAULT_PERMS = {
     "fu.other": 1, "deal.quote": 1, "deal.pay": 1, "deal.deliver": 1, "cust.assign": 1, "cust.pool": 1,
     "cust.claim": 1, "cust.del": 0, "stats.view": 1, "audit.view": 0, "user.manage": 0, "role.manage": 0,
     "project.view_all": 1, "project.create": 1, "project.edit": 1, "project.advance": 1, "project.correct": 1, "project.drawing": 1, "project.cancel": 1, "project.close": 1,
-    "issue.assign": 1, "issue.handle": 1, "issue.review": 1, "issue.close": 1 },
+    "issue.assign": 1, "issue.handle": 1, "issue.review": 1, "issue.close": 1, "finance.approve": 1 },
   sales: { "cust.view_all": 0, "cust.create": 1, "cust.edit": 1, "cust.edit_other": 0, "cust.phone": 1,
     "fu.other": 0, "deal.quote": 1, "deal.pay": 1, "deal.deliver": 0, "cust.assign": 0, "cust.pool": 0,
     "cust.claim": 1, "cust.del": 0, "stats.view": 1, "audit.view": 0, "user.manage": 0, "role.manage": 0,
     "project.view_all": 0, "project.create": 1, "project.edit": 1, "project.advance": 0, "project.correct": 0, "project.drawing": 0, "project.cancel": 0,
     "issue.assign": 0, "issue.handle": 1, "issue.review": 0, "issue.close": 0 },
+  finance: { "cust.view_all": 0, "cust.create": 0, "cust.edit": 0, "cust.edit_other": 0, "cust.phone": 0,
+    "fu.other": 0, "deal.quote": 0, "deal.pay": 1, "deal.deliver": 0, "cust.assign": 0, "cust.pool": 0,
+    "cust.claim": 0, "cust.del": 0, "stats.view": 0, "audit.view": 0, "user.manage": 0, "role.manage": 0,
+    "project.view_all": 0, "project.create": 0, "project.edit": 0, "project.advance": 0, "project.correct": 0, "project.drawing": 0, "project.cancel": 0, "project.close": 0,
+    "issue.assign": 0, "issue.handle": 0, "issue.review": 0, "issue.close": 0,
+    "finance.view": 1, "finance.refund": 1, "finance.approve": 0 },
 };
 const normPerms = (p, base) => {
   const out = {};
@@ -231,7 +241,7 @@ const ROLE_RANK = { sales: 1, manager: 2, owner: 3, admin: 4 };
 const ROLE_NAME = { owner: "老板", manager: "店长", sales: "销售", admin: "系统管理员" };
 const BUILTIN_ROLES = ["owner", "manager", "sales", "admin"];
 /* 首次启动预置的岗位（自定义角色）：总经理沿用店长权限，其余按销售基线，老板可在「角色与权限」里改或删 */
-const DEFAULT_CUSTOM_ROLES = [["gm", "总经理", "manager"], ["scheme", "方案", "sales"], ["detail", "深化", "sales"], ["hw", "后端", "sales"], ["butler", "管家", "sales"]];
+const DEFAULT_CUSTOM_ROLES = [["gm", "总经理", "manager"], ["scheme", "方案", "sales"], ["detail", "深化", "sales"], ["hw", "后端", "sales"], ["butler", "管家", "sales"], ["finance", "财务", "finance"]];
 const canSeeAll = (r) => (r?.perms?.["cust.view_all"] ? 1 : 0);
 // users.role 的 CHECK 约束已移除（2026-12 迁移）：自定义角色直接落真实 role key；历史 r:<role>|<账号> 前缀仍兼容
 
@@ -260,6 +270,8 @@ async function loadRoles(env, fresh) {
   for (const k of PERM_LOCKED) if (m[k]) m[k].perms = allPerms();
   // 管家负责收尾结案：默认给管家「结案」权限（仍受结案条件约束：验收完成 + 无未关闭问题）
   if (m.butler) m.butler.perms["project.close"] = 1;
+  // 财务角色模板：老库（settings.roles 已存在）也自动补上
+  if (!m.finance) { m.finance = { key: "finance", name: "财务", builtin: 0, perms: normPerms(null, DEFAULT_PERMS.finance) }; await saveRoles(env, m); }
   if (firstRun) await saveRoles(env, m);
   ROLES_CACHE = { at: now, val: m };
   return m;
@@ -439,6 +451,8 @@ async function api(req, env, url) {
   if (hr) return hr;
   const trf = await transferRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, isActiveEmployee });
   if (trf) return trf;
+  const fin = await financeRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, loadRoles, all: (sql, ...a) => all(env, sql, ...a), one: (sql, ...a) => one(env, sql, ...a), run: (sql, ...a) => run(env, sql, ...a) });
+  if (fin) return fin;
 
   if (p === "/logout" && m === "POST") {
     await run(env, "DELETE FROM sessions WHERE token=?", cookie(req, "sid"));
@@ -694,11 +708,14 @@ async function api(req, env, url) {
     if (!(await one(env, "SELECT id FROM customers WHERE id=? AND deleted_at IS NULL", id))) return bad("客户已在回收站或不存在", 404);
     const b = await body();
     if (!b.amount) return bad("金额必填");
+    const projId = Number(b.project_id) || 0;
+    const prj = projId ? await one(env, "SELECT id,customer_id FROM projects WHERE id=?", projId) : null;
+    if (projId && (!prj || prj.customer_id !== id)) return bad("订单不属于该客户");
     const cnt = await one(env, "SELECT COUNT(*) n FROM payments WHERE customer_id=?", id);
-    await run(env, "INSERT INTO payments(customer_id,seq,pay_date,amount,method,kind,proof_key,note,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-      id, cnt.n + 1, b.pay_date || dayCN(), Number(b.amount), b.method || "银行转账", b.kind || "定金", b.proof_key || null, b.note || "", nowCN());
+    await run(env, "INSERT INTO payments(customer_id,project_id,seq,pay_date,amount,method,kind,proof_key,note,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+      id, projId || null, cnt.n + 1, b.pay_date || dayCN(), Number(b.amount), b.method || "银行转账", b.kind || "定金", b.proof_key || null, b.note || "", nowCN());
     const r = await recalc(env, id);
-    await audit(env, me, "customer", id, "payment", "", b.amount, b.kind || "");
+    await audit(env, me, "customer", id, "payment", prj ? ("订单#" + projId) : "", b.amount, b.kind || "");
     return json({ ok: true, ...r });
   }
 
@@ -725,7 +742,7 @@ async function api(req, env, url) {
     const id = Number(mm[1]), tbl = mm[2], subId = Number(mm[3]);
     if (!(await one(env, "SELECT id FROM customers WHERE id=? AND deleted_at IS NULL", id))) return bad("客户已在回收站或不存在", 404);
 
-    const perm = { quotes: "deal.quote", payments: "deal.pay", deliveries: "deal.deliver", followups: null }[tbl];
+    const perm = { quotes: "deal.quote", payments: "finance.approve", deliveries: "deal.deliver", followups: null }[tbl];
     if (perm && !can(me, perm)) return bad("当前角色没有「" + PERM_DEF.find(d => d.k === perm).n + "」权限", 403);
     const b = await body();
     const reason = String(b.reason || "").trim();
