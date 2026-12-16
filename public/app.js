@@ -1004,13 +1004,20 @@ function askAddUser(){
   openModal(`<div class="mhead"><h3>增加员工</h3></div>
   <div class="row"><div><label>登录账号 *</label><input id="auName" autocapitalize="none" placeholder="拼音，如 zhaoliu"></div>
     <div><label>姓名 *</label><input id="auReal" placeholder="赵六"></div>
-    <div><label>角色</label><select id="auRole">${(S.rolesMeta||[]).filter(r=>!r.locked).map(r=>`<option value="${r.key}">${esc(r.name)}</option>`).join('')}</select></div></div>
+    <div><label>角色</label><select id="auRole">${roleOptions()}</select></div></div>
   <label>初始密码（8 位，员工首次登录后须改密）</label><div style="display:flex;gap:8px"><input id="auPw" value="${genPw()}" readonly style="flex:1"><button class="sm" onclick="copyPw()">复制</button></div>
   <p class="hint" style="margin-top:8px">账号密码请当面告知员工，首次登录后让他自己改。</p>
   <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="addUserGo()">创建</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
 }
 function genPw(){ const c='abcdefghjkmnpqrstuvwxyz23456789'; return Array.from({length:8},()=>c[Math.floor(Math.random()*c.length)]).join(''); }
 function copyPw(){ const v=$('#auPw').value; (navigator.clipboard?navigator.clipboard.writeText(v):Promise.reject()).then(()=>toast('口令已复制','ok')).catch(()=>{ $('#auPw').select(); toast('请长按选中后复制','warn'); }); }
+/* 可分配的角色：排除老板/管理员(锁定)，且只列出权限低于自己的（后端同规则，防止越权建号） */
+const ROLE_RANK_FE = { sales: 1, manager: 2, owner: 3, admin: 4 };
+function roleOptions(selected){
+  const my = S.myrank || 0;
+  return (S.rolesMeta||[]).filter(r => !r.locked && (ROLE_RANK_FE[r.key] ?? 2) < my)
+    .map(r => `<option value="${r.key}"${r.key===selected?' selected':''}>${esc(r.name)}</option>`).join('');
+}
 async function addUserGo(){
   const username = ($('#auName').value||'').trim().toLowerCase(), name = ($('#auReal').value||'').trim();
   if(!username||!name){ toast('账号和姓名都要填', 'bad'); return; }
@@ -1022,7 +1029,7 @@ async function addUserGo(){
 function askEditUser(id, username, name, role){
   openModal(`<div class="mhead"><h3>编辑 ${esc(username)}</h3></div>
   <label>姓名</label><input id="euName" value="${esc(name)}">
-  <label>角色</label><select id="euRole">${(S.rolesMeta||[]).filter(r=>!r.locked).map(r=>`<option value="${r.key}" ${r.key===role?'selected':''}>${esc(r.name)}</option>`).join('')}</select>
+  <label>角色</label><select id="euRole">${roleOptions(role)}</select>
   <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="editUserGo(${id})">保存</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
 }
 async function editUserGo(id){
@@ -1496,7 +1503,7 @@ async function viewProj(v){
   const today = new Date(Date.now()+8*3600e3).toISOString().slice(0,10);
   const row = r => `<button class="prow" onclick="openProj(${r.id})">
     <div class="l1"><b>${esc(r.cname)} · ${esc(r.name)}</b><span class="tag acc">${esc(r.stage_name)}</span></div>
-    <div class="l2"><span>负责人 ${esc(r.owner_name||'—')}</span>${r.due_date?`<span>约定 ${esc(r.due_date)}</span>`:''}${r.next_plan?`<span class="${r.overdue?'tag risk':''}">计划 ${esc(String(r.next_plan).slice(0,10))}</span>`:''}${r.open_issues?`<span class="tag risk">${r.open_issues} 个未关闭问题</span>`:''}</div>
+    <div class="l2"><span>负责人 ${esc(r.owner_name||'—')}</span>${r.due_date?`<span>约定 ${esc(r.due_date)}</span>`:''}${r.next_plan?`<span class="${r.overdue?'tag risk':''}">计划 ${esc(String(r.next_plan).slice(0,10))}</span>`:''}${r.open_issues?`<span class="tag risk">${r.open_parts?'待补件 · ':''}${r.open_issues} 个未关闭问题</span>`:''}</div>
     <div class="nx">下一步：${esc(r.next_step||'—')}<span>${r.assignee_name?' · '+esc(r.assignee_name):''}</span></div>
   </button>`;
   v.innerHTML = phead('交付项目', `${rows.length} 个进行中`, hasPerm('project.create')?`<button class="sm pri" onclick="askNewProject()">＋ 新建项目</button>`:'')
@@ -1521,7 +1528,7 @@ async function projTab(t){
     <div style="display:flex;align-items:flex-start;gap:12px">
       <div class="avlg">${esc((p.cname||'客').slice(0,1))}</div>
       <div style="flex:1;min-width:0"><h3>${esc(p.name)}</h3>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><span class="tag">${esc(p.cname)}</span><span class="tag acc">${esc(p.stage_name)}</span>${active?'':'<span class="tag risk">已取消</span>'}${p.drawing_version?`<span class="tag ok">图纸 V${p.drawing_version}</span>`:''}${d.issues.filter(i=>i.status!=='closed').length?`<span class="tag risk">${d.issues.filter(i=>i.status!=='closed').length} 个未关闭问题</span>`:''}</div></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><span class="tag">${esc(p.cname)}</span><span class="tag acc">${esc(p.stage_name)}</span>${active?'':'<span class="tag risk">已取消</span>'}${p.drawing_version?`<span class="tag ok">图纸 V${p.drawing_version}</span>`:''}${d.issues.filter(i=>i.status!=='closed').length?`<span class="tag risk">${d.issues.filter(i=>i.status!=='closed').some(i=>/补件/.test(i.type))?'待补件 · ':''}${d.issues.filter(i=>i.status!=='closed').length} 个未关闭问题</span>`:''}</div></div>
       <button class="ghost" style="flex:0 0 auto;width:36px;height:36px;padding:0;border-radius:9px;color:var(--mut);font-size:16px;line-height:1" onclick="closeModal()">✕</button>
     </div>
     <div class="steps">${st.map((s,i)=>`<div class="st ${i<ci?'done':i===ci?'cur':''}"><i>${i<ci?'✓':i+1}</i>${esc(s.name)}</div>`).join('')}</div>
@@ -1571,7 +1578,7 @@ async function projTab(t){
       </div>`:''}
     </div>`;
   } else {
-    body = `<div class="card"><h3>问题单 · ${d.issues.length}</h3>${d.issues.map(i=>`<div class="tl-item"><div class="th"><b>${esc(i.type)}</b><span>${esc(i.status)}</span></div><p class="tc">${esc(i.descr)}</p></div>`).join('')||emptyBox('没有问题单（提报与派单在下一步开发）')}</div>`;
+    body = (typeof issueListHtml === 'function') ? issueListHtml(d) : '<div class="card"><h3>问题单</h3><p class="hint">问题单组件未加载，请刷新页面。</p></div>';
   }
   $('#modal').innerHTML = head + body;
 }

@@ -42,6 +42,7 @@ function yoyRange(from, to) {
 }
 
 import { projectRoutes } from "./projects.js";
+import { issueRoutes } from "./issues.js";
 const nowCN = () => new Date(Date.now() + 8 * 3600e3).toISOString().replace("Z", "+08:00").slice(0, 19) + "+08:00";
 const dayCN = (d = 0) => new Date(Date.now() + 8 * 3600e3 - d * 86400e3).toISOString().slice(0, 10);
 const json = (o, status = 200, headers = {}) => {
@@ -131,6 +132,12 @@ async function audit(env, actor, entity, entityId, action, from, to, reason) {
 // 「系统管理员」账号在数据层仍记为 owner，由 username 特判在代码层映射为 admin。
 const PRIV = ["owner", "manager", "admin"];            // 看全店 / 判无效
 const ADMINS = ["owner", "admin"];                     // 管人、改设置、删数据
+// 老板(owner) 与 系统管理员(admin) 职责分离：
+//   isBoss    —— 业务最高权限（管人、管业务、规则），但不碰运维
+//   isSysAdmin —— 系统运维（备份/恢复/清空数据/门店外观/数据库维护），仅 admin 账号
+// 备份、清空、门店外观等系统级功能一律用 isSysAdmin，不用 role 字符串散散写死。
+const isBoss = (me) => me?.role === "owner";
+const isSysAdmin = (me) => me?.role === "admin";
 const CUSTOM_PREFIX = "r:";                       // users.username 前缀标记自定义角色账号
 const parseAlias = (un) => {
   const s = String(un || "");
@@ -173,6 +180,10 @@ const PERM_DEF = [
   { g: "交付", k: "project.correct", n: "更正阶段", d: "跳阶或回退，须填原因" },
   { g: "交付", k: "project.drawing", n: "发布确认图纸版本" },
   { g: "交付", k: "project.cancel", n: "取消交付项目" },
+  { g: "问题单", k: "issue.assign", n: "派单 / 转派" },
+  { g: "问题单", k: "issue.handle", n: "接单 / 处理 / 提交复核", d: "被指派的人默认可以" },
+  { g: "问题单", k: "issue.review", n: "复核（通过 / 退回）" },
+  { g: "问题单", k: "issue.close", n: "关闭 / 重开问题单" },
 ];
 const PERM_KEYS = PERM_DEF.map(x => x.k);
 const allPerms = () => Object.fromEntries(PERM_KEYS.map(k => [k, 1]));
@@ -182,11 +193,13 @@ const DEFAULT_PERMS = {
   manager: { "cust.view_all": 1, "cust.create": 1, "cust.edit": 1, "cust.edit_other": 1, "cust.phone": 1,
     "fu.other": 1, "deal.quote": 1, "deal.pay": 1, "deal.deliver": 1, "cust.assign": 1, "cust.pool": 1,
     "cust.claim": 1, "cust.del": 0, "stats.view": 1, "audit.view": 0, "user.manage": 0, "role.manage": 0,
-    "project.view_all": 1, "project.create": 1, "project.edit": 1, "project.advance": 1, "project.correct": 1, "project.drawing": 1, "project.cancel": 1 },
+    "project.view_all": 1, "project.create": 1, "project.edit": 1, "project.advance": 1, "project.correct": 1, "project.drawing": 1, "project.cancel": 1,
+    "issue.assign": 1, "issue.handle": 1, "issue.review": 1, "issue.close": 1 },
   sales: { "cust.view_all": 0, "cust.create": 1, "cust.edit": 1, "cust.edit_other": 0, "cust.phone": 1,
     "fu.other": 0, "deal.quote": 1, "deal.pay": 1, "deal.deliver": 0, "cust.assign": 0, "cust.pool": 0,
     "cust.claim": 1, "cust.del": 0, "stats.view": 1, "audit.view": 0, "user.manage": 0, "role.manage": 0,
-    "project.view_all": 0, "project.create": 1, "project.edit": 1, "project.advance": 0, "project.correct": 0, "project.drawing": 0, "project.cancel": 0 },
+    "project.view_all": 0, "project.create": 1, "project.edit": 1, "project.advance": 0, "project.correct": 0, "project.drawing": 0, "project.cancel": 0,
+    "issue.assign": 0, "issue.handle": 1, "issue.review": 0, "issue.close": 0 },
 };
 const normPerms = (p, base) => {
   const out = {};
@@ -386,6 +399,8 @@ async function api(req, env, url) {
   /* ---- 交付模块：项目 / 阶段 / 节点 / 图纸（src/projects.js）---- */
   const prj = await projectRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, loadRoles, saveRoles });
   if (prj) return prj;
+  const isr = await issueRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN });
+  if (isr) return isr;
 
   if (p === "/logout" && m === "POST") {
     await run(env, "DELETE FROM sessions WHERE token=?", cookie(req, "sid"));
@@ -840,6 +855,9 @@ async function api(req, env, url) {
   if (p === "/settings" && m === "POST") {
     if (!can(me, "role.manage") && !can(me, "user.manage")) return bad("当前角色没有「系统设置」权限", 403);
     const b = await body();
+    /* 门店外观（店名/副标题/主题色/Logo）只有系统管理员能改；老板等角色不显示也不允许写。先校验再写库。 */
+    if (['brand_name','brand_sub','login_sub','brand_color','brand_logo'].some(k => b[k] !== undefined) && !isSysAdmin(me))
+      return bad("门店外观只能由系统管理员修改", 403);
     const allow = ["pool_days_warn", "pool_days_reclaim", "pool_stages", "claim_max"];
     const ym = dayCN(0).slice(0, 7);
     for (const k of allow) if (b[k] !== undefined) {
@@ -854,8 +872,6 @@ async function api(req, env, url) {
       await run(env, "INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", "brand_sub", String(b.brand_sub).trim().slice(0, 20));
     if (b.login_sub !== undefined)
       await run(env, "INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", "login_sub", String(b.login_sub).trim().slice(0, 60));
-  /* 门店外观（店名/主题色/Logo）只有系统管理员 admin 能改；老板等角色不显示也不允许写 */
-  if (['brand_name','brand_sub','login_sub','brand_color','brand_logo'].some(k => b[k] !== undefined) && me.role !== 'admin') return bad("门店外观只能由系统管理员修改", 403);
     if (b.brand_color !== undefined) {
       if (!BRAND_COLORS.includes(String(b.brand_color))) return bad("主题色只能是蓝/绿/紫/红/黑");
       await run(env, "INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", "brand_color", String(b.brand_color));
@@ -1015,7 +1031,12 @@ async function api(req, env, url) {
     if (BUILTIN_ROLES.includes(key)) key = "r" + key;
     const base = b.from && roles[b.from] ? roles[b.from].perms : DEFAULT_PERMS.sales;
     const src = Array.isArray(b.perms) ? Object.fromEntries(PERM_KEYS.map(k => [k, b.perms.includes(k) ? 1 : 0])) : b.perms;
-    roles[key] = { key, name, builtin: 0, perms: normPerms(src, base) };
+    const next = normPerms(src, base);
+    // 新建角色时也不能授予自己没有的权限（否则可造一个全权限角色再把自己改过去）
+    for (const k of PERM_KEYS) {
+      if (next[k] && !can(me, k)) return bad(`不能授予自己没有的权限：${PERM_DEF.find(d => d.k === k)?.n || k}`, 403);
+    }
+    roles[key] = { key, name, builtin: 0, perms: next };
     await saveRoles(env, roles);
     await audit(env, me, "role", 0, "create", "", name, "");
     return json({ ok: true, key });
@@ -1083,17 +1104,26 @@ async function api(req, env, url) {
     const roles = await loadRoles(env);
     if (!roles[b.role]) return bad("角色不合法");
     if (String(b.password).length < 6) return bad("密码至少 6 位");
+    // 不能建系统管理员；也不能建权限不低于自己的角色（防止店长等提权成老板）
     if (b.role === "admin") return bad("系统管理员账号只能由运维创建", 403);
+    if (rankOf(roles, b.role) >= rankOf(roles, me.role)) return bad("不能创建权限不低于自己的账号", 403);
     // 自定义角色直接落真实 role key（users.role 已无 CHECK 约束），账号名原样保存
     const dbRole = b.role;
     const dbName = String(b.username).trim();
     const salt = newSalt();
+    // 先查重，给出明确提示；再用唯一约束兜底并发
+    if (await one(env, "SELECT 1 FROM users WHERE username=?", dbName)) return bad("该登录账号已存在");
+    let newId = 0;
     try {
-      await run(env, "INSERT INTO users(username,name,role,pass_hash,salt,must_change,active,created_at) VALUES(?,?,?,?,?,1,1,?)",
+      const r = await run(env, "INSERT INTO users(username,name,role,pass_hash,salt,must_change,active,created_at) VALUES(?,?,?,?,?,1,1,?)",
         dbName, String(b.name).trim(), dbRole, await hashPw(b.password, salt), salt, nowCN());
-    } catch { return bad("该登录账号已存在"); }
-    await audit(env, me, "user", 0, "create", "", b.username, "");
-    return json({ ok: true });
+      newId = Number(r?.meta?.last_row_id || 0);
+    } catch (e) {
+      if (/UNIQUE|constraint/i.test(e.message || "")) return bad("该登录账号已存在");
+      throw e;
+    }
+    await audit(env, me, "user", newId, "create", "", dbName, "");
+    return json({ ok: true, id: newId });
   }
   let um = p.match(/^\/users\/(\d+)$/);
   if (um && (m === "PATCH" || m === "DELETE")) {
@@ -1124,6 +1154,8 @@ async function api(req, env, url) {
         const roles = await loadRoles(env);
         if (!roles[b.role]) return bad("角色不合法");
         if (b.role === "admin") return bad("系统管理员只能由运维授予", 403);
+        // 不能把人改成权限不低于自己的角色（防止提权）
+        if (rankOf(roles, b.role) >= rankOf(roles, me.role)) return bad("不能把账号改成权限不低于自己的角色", 403);
         sets.push("role=?"); args.push(b.role);
         // 老方案账号名带 r:<role>| 前缀，改角色时顺手还原成纯账号名
         const cur = parseAlias(u.username);
@@ -1262,17 +1294,17 @@ async function api(req, env, url) {
 
   /* 备份：定时快照 + 手动下载 */
   if (p === "/backups" && m === "GET") {
-    if (me.role !== "admin") return bad("只有系统管理员能操作备份", 403);
+    if (!isSysAdmin(me)) return bad("只有系统管理员能操作备份", 403);
     const rows = await all(env, "SELECT at,kind,bytes,raw,enc FROM backups ORDER BY at DESC LIMIT 20");
     return json({ rows });
   }
   if (p === "/backups" && m === "POST") {
-    if (me.role !== "admin") return bad("只有系统管理员能操作备份", 403);
+    if (!isSysAdmin(me)) return bad("只有系统管理员能操作备份", 403);
     const r = await makeBackup(env, "manual");
     return json({ ok: true, ...r });
   }
   if (p === "/backups/latest" && m === "GET") {
-    if (me.role !== "admin") return bad("只有系统管理员能操作备份", 403);
+    if (!isSysAdmin(me)) return bad("只有系统管理员能操作备份", 403);
     const at = url.searchParams.get("at");
     const row = at ? await one(env, "SELECT * FROM backups WHERE at=?", at) : await one(env, "SELECT * FROM backups ORDER BY at DESC LIMIT 1");
     if (!row) return bad("还没有备份", 404);
@@ -1350,7 +1382,7 @@ async function api(req, env, url) {
 
   /* 交店前清空：账号与设置保留，业务数据整批进回收站 */
   if (p === "/wipe" && m === "POST") {
-    if (me.role !== "admin") return bad("只有系统管理员能清空数据", 403);
+    if (!isSysAdmin(me)) return bad("只有系统管理员能清空数据", 403);
     const b = await body();
     if (String(b.confirm || "").trim() !== "清空") return bad("请按提示输入「清空」两个字");
     const u = await one(env, "SELECT pass_hash,salt FROM users WHERE id=?", me.id);

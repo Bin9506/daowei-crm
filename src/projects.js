@@ -25,14 +25,14 @@ const DEFAULT_WORKFLOW = {
 export const TEMPLATE_ROLES = [["gm", "总经理"], ["scheme", "方案"], ["detail", "深化"], ["hw", "五金"], ["butler", "管家"]];
 
 const parseWf = (s) => { try { const w = JSON.parse(s); return Array.isArray(w.stages) && w.stages.length ? w : null; } catch { return null; } };
-async function workflow(env) {
+export async function workflow(env) {
   const r = await env.DB.prepare("SELECT v FROM settings WHERE k='workflow'").first();
   return parseWf(r?.v) || DEFAULT_WORKFLOW;
 }
 const stageName = (wf, key) => wf.stages.find((s) => s.key === key)?.name || key;
 const idxOf = (wf, key) => wf.stages.findIndex((s) => s.key === key);
 
-async function loadProject(env, me, id, can) {
+export async function loadProject(env, me, id, can) {
   const p = await env.DB.prepare(`SELECT p.*, c.name cname, c.phone cphone, c.owner_id cowner,
       o.name owner_name, a.name assignee_name, cb.name created_name
     FROM projects p JOIN customers c ON c.id=p.customer_id
@@ -92,6 +92,7 @@ export async function projectRoutes(ctx) {
     const rows = await q(`SELECT p.id,p.name,p.stage,p.status,p.due_date,p.next_step,p.updated_at,p.customer_id,p.owner_id,p.assignee_id,
         c.name cname, o.name owner_name, a.name assignee_name,
         (SELECT COUNT(*) FROM issues i WHERE i.project_id=p.id AND i.status<>'closed') open_issues,
+        (SELECT COUNT(*) FROM issues i WHERE i.project_id=p.id AND i.status<>'closed' AND i.type LIKE '%补件%') open_parts,
         (SELECT MAX(planned_at) FROM project_nodes n WHERE n.project_id=p.id AND n.done_at IS NULL AND n.planned_at IS NOT NULL) next_plan,
         (SELECT COUNT(*) FROM project_nodes n WHERE n.project_id=p.id AND n.done_at IS NULL AND n.planned_at IS NOT NULL AND substr(n.planned_at,1,10)<?) overdue
       FROM projects p JOIN customers c ON c.id=p.customer_id
@@ -146,7 +147,7 @@ export async function projectRoutes(ctx) {
     const [nodes, atts, issues] = await Promise.all([
       q("SELECT * FROM project_nodes WHERE project_id=? ORDER BY id DESC", pr.id).all(),
       q("SELECT id,kind,version,key,mime,size,note,uploaded_name,created_at FROM attachments WHERE entity='project' AND entity_id=? ORDER BY id DESC", pr.id).all(),
-      q("SELECT id,type,descr,status,assignee_id,due_at FROM issues WHERE project_id=? ORDER BY id DESC", pr.id).all(),
+      q("SELECT i.id,i.type,i.descr,i.status,i.assignee_id,i.due_at,i.part,i.qty,u.name assignee_name FROM issues i LEFT JOIN users u ON u.id=i.assignee_id WHERE i.project_id=? ORDER BY i.id DESC", pr.id).all(),
     ]);
     return json({ project: { ...pr, stage_name: stageName(wf, pr.stage), stage_index: idxOf(wf, pr.stage) }, workflow: wf,
       nodes: nodes.results || [], attachments: atts.results || [], issues: issues.results || [] });
@@ -193,6 +194,8 @@ export async function projectRoutes(ctx) {
     if (!forward && !String(b.reason || "").trim()) return bad("跳阶或回退必须填写原因");
     if (!forward && !can(me, "project.advance")) return bad("当前角色没有「推进阶段」权限", 403);
     if (forward && !can(me, "project.advance")) return bad("当前角色没有「推进阶段」权限", 403);
+    const last0 = ti === wf.stages.length - 1;
+    if (last0) { const o = await q("SELECT COUNT(*) n FROM issues WHERE project_id=? AND status<>'closed'", pr.id).first(); if (o.n > 0) return bad(`还有 ${o.n} 个问题单没关闭，不能结案`); }
     const need = wf.stages[from]?.require;
     if (forward && need === "drawing" && !(await q("SELECT id FROM attachments WHERE entity='project' AND entity_id=? AND kind='drawing'", pr.id).first()))
       return bad(`「${stageName(wf, pr.stage)}」阶段必须先上传确认图纸及版本，才能推进`);
