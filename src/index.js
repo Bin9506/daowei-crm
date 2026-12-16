@@ -329,14 +329,14 @@ async function loadCustomer(env, me, id) {
   const c = await one(env, "SELECT * FROM customers WHERE id=? AND deleted_at IS NULL", id);
   if (!c) return null;
   if (isSales(me) && c.owner_id !== me.id) return null;
-  const owner = c.owner_id ? await one(env, "SELECT id,name,avatar FROM users WHERE id=?", c.owner_id) : null;
+  const owner = c.owner_id ? await one(env, "SELECT id,name FROM users WHERE id=?", c.owner_id) : null;
   const [quotes, payments, followups, deliveries, logs, projects] = await Promise.all([
     all(env, "SELECT * FROM quotes WHERE customer_id=? ORDER BY seq,id", id),
     all(env, "SELECT * FROM payments WHERE customer_id=? ORDER BY pay_date,id", id),
     all(env, "SELECT f.*,u.name uname FROM followups f LEFT JOIN users u ON u.id=f.user_id WHERE f.customer_id=? ORDER BY f.at DESC,f.id DESC", id),
     all(env, "SELECT * FROM deliveries WHERE customer_id=? ORDER BY at DESC,id DESC", id),
     all(env, "SELECT * FROM audit WHERE entity='customer' AND entity_id=? ORDER BY id DESC LIMIT 30", id),
-    all(env, `SELECT p.id,p.name,p.stage,p.status,p.owner_id,p.assignee_id,p.workflow,o.name owner_name,o.avatar owner_avatar,a.name assignee_name,a.avatar assignee_avatar,p.next_step,p.due_date
+    all(env, `SELECT p.id,p.name,p.stage,p.status,p.owner_id,p.assignee_id,p.workflow,o.name owner_name,a.name assignee_name,p.next_step,p.due_date
       FROM projects p LEFT JOIN users o ON o.id=p.owner_id LEFT JOIN users a ON a.id=p.assignee_id WHERE p.customer_id=? ORDER BY p.id DESC`, id),
   ]);
   // 关联订单：补当前阶段岗位名与责任人头像（前端直接展示）
@@ -352,9 +352,8 @@ async function loadCustomer(env, me, id) {
   const projectsOut = (projects || []).map(p => ({ ...p,
     stage_name: stageRoleName(p, p.stage),
     current_name: p.assignee_name || p.owner_name || null,
-    current_avatar: p.assignee_avatar || p.owner_avatar || null,
   }));
-  return { ...c, owner_name: owner?.name || null, owner_avatar: owner?.avatar || null, quotes, payments, followups, deliveries, audit: logs, projects: projectsOut };
+  return { ...c, owner_name: owner?.name || null, quotes, payments, followups, deliveries, audit: logs, projects: projectsOut };
 }
 
 /* ---------------- 池子流转 ---------------- */
@@ -511,7 +510,7 @@ async function api(req, env, url) {
   if (p === "/customers" && m === "GET") {
     const qs = url.searchParams;
     const sc = scope(me);
-    let sql = "SELECT c.*,u.name owner_name,u.avatar owner_avatar FROM customers c LEFT JOIN users u ON u.id=c.owner_id WHERE 1=1 AND c.deleted_at IS NULL" + sc.sql;
+    let sql = "SELECT c.*,u.name owner_name FROM customers c LEFT JOIN users u ON u.id=c.owner_id WHERE 1=1 AND c.deleted_at IS NULL" + sc.sql;
     const args = [...sc.args];
     if (qs.get("stage")) { sql += " AND c.stage=?"; args.push(qs.get("stage")); }
     if (qs.get("pool")) { sql += " AND c.pool=?"; args.push(qs.get("pool")); }
@@ -532,7 +531,7 @@ async function api(req, env, url) {
     if (rows.length) {
       const ids = rows.map(r => r.id);
       const ph = ids.map(() => "?").join(",");
-      const ps = await all(env, `SELECT p.customer_id, p.stage, a.name nm, a.avatar av
+      const ps = await all(env, `SELECT p.customer_id, p.stage, a.name nm
         FROM projects p LEFT JOIN users a ON a.id = COALESCE(p.assignee_id, p.owner_id)
         WHERE p.customer_id IN (${ph}) AND p.status='active' ORDER BY p.customer_id, p.id DESC`, ...ids);
       const byCust = {};
@@ -543,10 +542,10 @@ async function api(req, env, url) {
         const list = byCust[r.id] || [];
         const sp = list.find(p => isScheme(p.stage));
         const dp = list.find(p => isDetail(p.stage));
-        r.scheme_name = sp ? sp.nm : null; r.scheme_avatar = sp ? sp.av : null;
-        r.detail_name = dp ? dp.nm : null; r.detail_avatar = dp ? dp.av : null;
+        r.scheme_name = sp ? sp.nm : null;
+        r.detail_name = dp ? dp.nm : null;
         // 兼容旧字段：design_* 仍指向「正在方案/深化的谁」（优先深化，其次方案）
-        const cur = dp || sp; r.design_name = cur ? cur.nm : null; r.design_avatar = cur ? cur.av : null;
+        const cur = dp || sp; r.design_name = cur ? cur.nm : null;
       }
     }
     const sum = rows.reduce((a, r) => ({ quote: a.quote + r.quote_amount, deal: a.deal + r.deal_amount, paid: a.paid + r.paid_amount }), { quote: 0, deal: 0, paid: 0 });

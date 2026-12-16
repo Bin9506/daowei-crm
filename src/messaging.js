@@ -68,7 +68,7 @@ const canSeeAllProjects = (me) => !!(me?.perms && me.perms["project.view_all"]);
  */
 export async function scanOverdue(env) {
   const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10); // 北京日期
-  let nIssue = 0, nStage = 0;
+  let nIssue = 0, nStage = 0, nodes = [];
   try {
     // 逾期工单：有截止日、未关闭、截止日 < 今天
     const due = (await q(env.DB, `SELECT i.id,i.project_id,i.type,i.assignee_id,i.helper_id,i.due_at,p.name project_name,c.name cname
@@ -86,7 +86,7 @@ export async function scanOverdue(env) {
         next_step: "协同处理", event_key: `issue_overdue_helper:${it.id}:${it.helper_id}:${today}` });
     }
     // 逾期项目节点：计划日已过、未完成
-    const nodes = (await q(env.DB, `SELECT n.project_id, MIN(substr(n.planned_at,1,10)) plan_at, p.name project_name, p.assignee_id, c.name cname
+    nodes = (await q(env.DB, `SELECT n.project_id, MIN(substr(n.planned_at,1,10)) plan_at, p.name project_name, p.assignee_id, c.name cname
       FROM project_nodes n JOIN projects p ON p.id=n.project_id JOIN customers c ON c.id=p.customer_id
       WHERE n.done_at IS NULL AND n.planned_at IS NOT NULL AND substr(n.planned_at,1,10) < ? AND p.status='active'
       GROUP BY n.project_id`, today).all()).results || [];

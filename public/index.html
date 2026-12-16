@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
 <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png?v=3">
 <link rel="manifest" href="/manifest.json?v=3">
-<link rel="prefetch" href="/app.js?v=42" as="script" fetchpriority="low">
+<link rel="prefetch" href="/app.js?v=43" as="script" fetchpriority="low">
 <style>
 :root{
   --bg:#f6f7f9; --surface:#ffffff; --line:#e6e8ed; --line2:#f0f1f4;
@@ -761,14 +761,6 @@ body.side-collapsed .sfoot{flex-direction:column}
 .finbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 10px}
 .finbar input{flex:1;min-width:160px}
 
-.avt{vertical-align:middle;box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)}
-.avt svg{display:block}
-.psn{display:inline-flex;align-items:center;gap:5px;min-width:0}
-.psn>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.avgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(46px,1fr));gap:8px;margin-top:8px;max-height:232px;overflow-y:auto;padding:2px}
-.avpick{width:100%;aspect-ratio:1;border-radius:50%;border:2px solid transparent;font-size:22px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:transform .12s,box-shadow .12s}
-.avpick:hover{transform:scale(1.08)}
-.avpick.on{border-color:var(--acc);box-shadow:0 0 0 3px var(--acc-soft)}
 </style>
 </head>
 <body>
@@ -1014,7 +1006,7 @@ function ensureApp(){
   if(_appP) return _appP;
   _appP = new Promise((res, rej)=>{
     const sc = document.createElement('script');
-    sc.src = '/app.js?v=42';
+    sc.src = '/app.js?v=43';
 
 sc.onload = ()=>{ res(); const iss = document.createElement('script'); iss.src = '/issues.js'; document.head.appendChild(iss); };
     sc.onerror = ()=>{ _appP = null; rej(new Error('应用脚本加载失败，请刷新重试')); };
