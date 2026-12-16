@@ -1,9 +1,9 @@
 {
-  "name": "daowei-crm",
+  "name": "keflow",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "道未家居 · 客户全流程（Node + SQLite 容器版）",
+  "description": "keflow（Node + SQLite 容器版）",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

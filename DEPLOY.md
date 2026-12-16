@@ -8,8 +8,8 @@
 ## 首次部署
 
 ```bash
-git clone https://github.com/Bin9506/daowei-crm.git
-cd daowei-crm
+git clone https://github.com/Bin9506/keflow.git
+cd keflow
 docker compose up -d --build      # 首次要拉基础镜像，视网络 1～5 分钟
 docker compose ps                 # STATUS 应为 Up (healthy)
 cat data/初始账号.txt              # 首次启动自动生成的登录账号
@@ -31,10 +31,16 @@ cat data/初始账号.txt              # 首次启动自动生成的登录账号
 
 改 `INIT_MODE`：复制 `.env.example` 为 `.env` 修改，然后停容器、清空 `data/`、重新 `up -d --build`（清空 `data/` 会丢掉全部数据，仅首次部署时这么做）。
 
+## 数据库迁移
+
+带 `migrations/NNN_xxx.sql` 的版本启动时会自动执行还没跑过的迁移（`PRAGMA user_version` 记录进度），升级前照常备份 `data/crm.db` 即可。回退代码不会撤销已执行的迁移；需要回退数据库时用升级前的备份覆盖（见下节）。
+
+照片以 base64 存在数据库里（单张 ≤ 1.2 MB），所以备份 `crm.db` 就等于备份了全部照片。
+
 ## 更新版本
 
 ```bash
-cd daowei-crm
+cd keflow
 git pull
 docker compose up -d --build
 ```

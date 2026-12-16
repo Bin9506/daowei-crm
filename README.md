@@ -1,12 +1,12 @@
-# 道未家居 · 客户全流程 CRM（容器版）
+# keflow CRM（容器版）
 
 门店客户全流程管理：客户池 → 跟进 → 报价 → 收款 → 交付 → 统计，自带角色权限、公海池自动流转、每日自动备份。手机优先的单页前端，一个容器跑起来就能用，不依赖任何外部数据库或云服务。
 
 ## 快速开始
 
 ```bash
-git clone https://github.com/Bin9506/daowei-crm.git
-cd daowei-crm
+git clone https://github.com/Bin9506/keflow.git
+cd keflow
 docker compose up -d --build
 cat data/初始账号.txt        # 首次启动自动生成的 6 个登录账号
 ```

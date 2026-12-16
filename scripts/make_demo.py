@@ -43,8 +43,8 @@ elif "if(S.sid) boot(); else showLogin();" in out:
                       "if(S.sid || window.__DEMO__) boot(); else showLogin();", 1)
 else:
     sys.exit("index.html 里找不到登录跳转/启动入口那一行，make_demo 补丁失效")
-out = out.replace("<title>道未家居 · 客户全流程</title>",
-                  "<title>道未家居 · 客户全流程（界面演示）</title>", 1)
+out = out.replace("<title>keflow</title>",
+                  "<title>keflow（界面演示）</title>", 1)
 js_check(out, "合成后的 demo.html")
 OUT.write_text(out, encoding="utf-8")
 print(f"已生成 {OUT}  ({len(out.encode('utf-8')):,} 字节)")

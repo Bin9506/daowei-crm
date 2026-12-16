@@ -1,6 +1,6 @@
 {
-  "name": "道未家居 · 客户全流程",
-  "short_name": "道未家居",
+  "name": "keflow",
+  "short_name": "keflow",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",

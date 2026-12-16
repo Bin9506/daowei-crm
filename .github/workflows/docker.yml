@@ -15,11 +15,11 @@ jobs:
         with:
           context: .
           push: false
-          tags: daowei-crm:ci
+          tags: keflow:ci
           load: true
       - name: Smoke test (启动容器并检查 /api/health)
         run: |
-          docker run -d --name crm-ci -e INIT_MODE=clean -e DATA_DIR=/data -e BACKUP_DIR=/backups -p 8787:8787 daowei-crm:ci
+          docker run -d --name crm-ci -e INIT_MODE=clean -e DATA_DIR=/data -e BACKUP_DIR=/backups -p 8787:8787 keflow:ci
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8787/api/health; then echo; echo "health OK"; break; fi
             sleep 2

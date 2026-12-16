@@ -25,7 +25,7 @@ ensureDatabase(db, { mode: INIT_MODE, baseDir: HERE });
 
 const env = {
   DB: db,
-  APP_NAME: "道未家居 · 客户全流程",
+  APP_NAME: "keflow",
   ASSETS: { fetch: createStatic(path.join(HERE, "public")) },
 };
 

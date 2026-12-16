@@ -36,11 +36,42 @@ function createAccounts(db) {
 }
 
 export function ensureDatabase(db, { mode = "clean", baseDir }) {
+
   const read = (p) => fs.readFileSync(path.resolve(baseDir, p), "utf8");
 
   if (!db.tableExists("users")) db.exec(read("schema.sql"));
 
+  migrate(db, baseDir);
+
   if (mode === "seed" && db.count("customers") === 0) db.exec(read("seed.sql"));
 
   if (db.count("users") === 0) createAccounts(db);
+}
+
+/**
+ * 增量迁移：按文件名序号执行 migrations/NNN_xxx.sql，用 PRAGMA user_version 记录已执行到的序号。
+ * 新库也会跑一遍（schema.sql 建完表之后），所以迁移脚本必须可重复执行：
+ * 建表用 IF NOT EXISTS；加列的 "duplicate column name" 错误会忽略，其它错误照常抛出。
+ * Cloudflare 版没有本文件，用 wrangler d1 execute --file=migrations/NNN_xxx.sql 手动按序执行。
+ */
+export function migrate(db, baseDir) {
+  const dir = path.join(baseDir, "migrations");
+  if (!fs.existsSync(dir)) return [];
+  const files = fs.readdirSync(dir).filter((f) => /^\d+.*\.sql$/.test(f)).sort();
+  const done = [];
+  let v = Number(db.raw.prepare("PRAGMA user_version").get().user_version);
+  for (const f of files) {
+    const n = Number(f.match(/^(\d+)/)[1]);
+    if (n <= v) continue;
+    const sql = fs.readFileSync(path.join(dir, f), "utf8");
+    for (const stmt of sql.split(/;\s*(?:\r?\n|$)/).map((s) => s.trim()).filter((s) => s && !s.startsWith("--"))) {
+      try { db.raw.exec(stmt); }
+      catch (e) { if (!/duplicate column name|already exists/i.test(e.message)) throw new Error(`${f}: ${e.message}`); }
+    }
+    db.raw.exec(`PRAGMA user_version=${n}`);
+    v = n;
+    done.push(f);
+    console.log(`[migrate] ${f}`);
+  }
+  return done;
 }

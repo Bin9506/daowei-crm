@@ -105,7 +105,7 @@ def main():
         r = urllib.request.urlopen(req, timeout=20)
         html = r.read().decode("utf-8", "ignore")
         check("首页 200 且是 HTML", r.status == 200 and "<html" in html.lower(), f"{len(html)} 字节")
-        check("首页含应用标题", "道未家居" in html)
+        check("首页含应用标题", "keflow" in html)
     except Exception as e:
         check("首页可访问", False, repr(e))
     s, _, _ = call(urllib.request.build_opener(), "/api/me")

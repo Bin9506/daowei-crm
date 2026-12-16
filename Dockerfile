@@ -11,6 +11,7 @@ COPY init ./init
 COPY src ./src
 COPY public ./public
 COPY schema.sql seed.sql server.js ./
+COPY migrations ./migrations
 RUN mkdir -p /data /backups
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

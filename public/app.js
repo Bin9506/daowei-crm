@@ -507,7 +507,7 @@ async function viewAdmin(v){
   S.cache.admUsers = u.rows || [];
   S.cache.trash = tr;
   S.logF = S.logF || {};
-  const brand = S.brand || { name: '道未家居', sub: '客户全流程', login_sub: '', color: 'blue', logo: '' };
+  const brand = S.brand || { name: 'keflow', sub: '客户全流程', login_sub: '', color: 'blue', logo: '' };
   S.cache.color = brand.color || 'blue'; S.cache.logo = undefined;
   const HEX = { blue: '#2f6bff', green: '#0f9d58', purple: '#7c3aed', red: '#d92d20', black: '#1f2937' };
   const CNAME = { blue: '蓝', green: '绿', purple: '紫', red: '红', black: '黑' };
@@ -1186,7 +1186,7 @@ function exportCsv(){
   }).join(','))].join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));
-  a.download = '道未家居-客户-'+new Date().toISOString().slice(0,10)+'.csv';
+  a.download = 'keflow-客户-'+new Date().toISOString().slice(0,10)+'.csv';
   a.click(); URL.revokeObjectURL(a.href);
   toast(`已导出 ${rows.length} 条`, 'ok');
 }
@@ -1438,7 +1438,7 @@ function dlImportTpl() {
   const csv = '\uFEFF姓名,电话,小区,渠道,阶段,意向,备注\r\n张三,13800001111,某某小区,自然客流,新增客户,A,朋友介绍\r\n李四,13800002222,另一小区,线上渠道,意向客户,B,\r\n';
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  a.download = '道未家居-客户导入模板.csv'; a.click(); URL.revokeObjectURL(a.href);
+  a.download = 'keflow-客户导入模板.csv'; a.click(); URL.revokeObjectURL(a.href);
 }
 function impFile(inp) {
   const f = inp.files && inp.files[0]; if (!f) return;

@@ -1,10 +1,10 @@
-// 道未家居 · 客户全流程 · Cloudflare Worker (D1 + R2)
+// keflow · Cloudflare Worker (D1 + R2)
 const STAGES = ["新增客户", "意向客户", "方案报价", "定金客户", "方案深化", "成交客户", "方案下单", "落地交付安装", "已结案"];
 const RANK = Object.fromEntries(STAGES.map((s, i) => [s, i + 1]));
 const POOLS = ["正常", "待跟进", "蓄水池", "无效"];
 const CHANNELS = ["验房渠道", "小区渠道", "设计师渠道", "异业渠道", "自然客流", "线上渠道", "老带新"];
 const BRAND_COLORS = ["blue", "green", "purple", "red", "black"];
-const BRAND_DEF = { brand_name: "道未家居", brand_sub: "客户全流程", login_sub: "客户全流程管理 · 从进店到交付，一户一档", brand_color: "blue", brand_logo: "" };
+const BRAND_DEF = { brand_name: "keflow", brand_sub: "客户全流程", login_sub: "客户全流程管理 · 从进店到交付，一户一档", brand_color: "blue", brand_logo: "" };
 const TRASH_DAYS = 30;   // 回收站保留天数，到期自动彻底删除
 
 /* ---------------- 工具 ---------------- */
@@ -294,7 +294,7 @@ async function runPools(env, actor) {
 /* ---------------- 备份 ---------------- */
 const BACKUP_TABLES = ["users", "customers", "quotes", "payments", "followups", "deliveries", "settings", "audit", "photos"];
 async function makeBackup(env, kind) {
-  const dump = { app: "道未家居 · 客户全流程", at: nowCN(), kind, tables: {} };
+  const dump = { app: "keflow", at: nowCN(), kind, tables: {} };
   for (const t of BACKUP_TABLES) {
     // 照片体积大，只备份键名与归属，不把 base64 塞进快照
     if (t === "photos") dump.tables[t] = await all(env, "SELECT key,cid,mime,size,by_id,created_at FROM photos");
@@ -342,7 +342,7 @@ export default {
 async function api(req, env, url) {
   const p = url.pathname.slice(4); // 去掉 /api
   const m = req.method;
-  if (p === "/health") return json({ ok: true, ts: nowCN(), app: "daowei-crm" }); // 容器健康检查
+  if (p === "/health") return json({ ok: true, ts: nowCN(), app: "keflow" }); // 容器健康检查
   const me = await auth(req, env);
   const body = async () => { try { return await req.json(); } catch { return {}; } };
 
