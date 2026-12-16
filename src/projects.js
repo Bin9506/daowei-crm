@@ -32,9 +32,9 @@ export const ROLE_PRESETS = {
 };
 
 const parseWf = (s) => { try { const w = JSON.parse(s); return Array.isArray(w.stages) && w.stages.length ? w : null; } catch { return null; } };
+// 默认交付流程固定（不读 settings，不在管理页配置）；已有项目仍按创建时的快照 projects.workflow 走
 export async function workflow(env) {
-  const r = await env.DB.prepare("SELECT v FROM settings WHERE k='workflow'").first();
-  return parseWf(r?.v) || DEFAULT_WORKFLOW;
+  return DEFAULT_WORKFLOW;
 }
 const stageName = (wf, key) => wf.stages.find((s) => s.key === key)?.name || key;
 const idxOf = (wf, key) => wf.stages.findIndex((s) => s.key === key);
@@ -60,23 +60,9 @@ export async function projectRoutes(ctx) {
   const DB = env.DB;
   const q = (sql, ...a) => DB.prepare(sql).bind(...a);
 
-  /* ---------- 流程配置 ---------- */
+  /* ---------- 流程（固定默认，不开放修改） ---------- */
   if (p === "/workflow" && m === "GET") return json({ workflow: await workflow(env), template: DEFAULT_WORKFLOW });
-  if (p === "/workflow" && m === "PUT") {
-    if (!can(me, "role.manage")) return bad("只有老板或有授权的管理员能修改交付流程", 403);
-    const b = await body();
-    const stages = Array.isArray(b.stages) ? b.stages.map((s, i) => ({
-      key: String(s.key || `s${i}`).replace(/[^\w-]/g, "").slice(0, 30) || `s${i}`,
-      name: String(s.name || "").trim().slice(0, 20), role: String(s.role || "").slice(0, 30),
-      ...(s.require === "drawing" ? { require: "drawing" } : {}),
-    })).filter((s) => s.name) : [];
-    if (stages.length < 2) return bad("至少要有两个阶段");
-    if (new Set(stages.map((s) => s.key)).size !== stages.length) return bad("阶段标识重复");
-    const issueTypes = Array.isArray(b.issueTypes) ? b.issueTypes.map((t) => ({ name: String(t.name || "").trim().slice(0, 20), role: String(t.role || "").slice(0, 30) })).filter((t) => t.name) : [];
-    await DB.prepare("INSERT INTO settings(k,v) VALUES('workflow',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(JSON.stringify({ stages, issueTypes })).run();
-    await audit(env, me, "workflow", 0, "update", "", stages.map((s) => s.name).join(" → "), "");
-    return json({ ok: true, workflow: { stages, issueTypes } });
-  }
+  if (p === "/workflow" && m === "PUT") return bad("交付流程已固定，不支持修改", 403);
   if (p === "/workflow/template" && m === "POST") {
     if (!can(me, "role.manage")) return bad("只有老板或有授权的管理员能修改交付流程", 403);
     const roles = await loadRoles(env, true);

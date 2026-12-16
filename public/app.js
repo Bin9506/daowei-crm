@@ -629,10 +629,8 @@ ${isAdminAcc ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;
     if ($('#setCap')) $('#setCap').value = st.claim_max || 0;
   }
   if (canUser) loadBk();
-  viewAdminTail(v);
 }
 
-async function viewAdminTail(v){ if(typeof viewWorkflowAdmin==='function') viewWorkflowAdmin(v, hasPerm('role.manage')); }
 async function openCust(id){
   openModal('<p class="hint" style="padding:6px 2px">加载中…</p>');
   let c;
