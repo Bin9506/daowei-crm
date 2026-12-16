@@ -1,0 +1,27 @@
+# 在 GitHub 上构建镜像，验证 Dockerfile 能用（不推送镜像到任何仓库）
+name: docker build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: daowei-crm:ci
+          load: true
+      - name: Smoke test (启动容器并检查 /api/health)
+        run: |
+          docker run -d --name crm-ci -e INIT_MODE=clean -p 8787:8787 daowei-crm:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8787/api/health; then echo; echo "health OK"; exit 0; fi
+            sleep 2
+          done
+          echo "health check failed"; docker logs crm-ci; exit 1
