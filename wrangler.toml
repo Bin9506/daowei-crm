@@ -1,0 +1,31 @@
+name = "store-crm"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+# 自定义域名（国内直连 worker s.dev 被墙，必须走这个）
+[[routes]]
+pattern = "crm.robin95.qzz.io"
+custom_domain = true
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "store-crm-cubin"
+database_id = "1e91e55e-9d57-4dfb-b2ea-e68704d49452"
+
+# 照片存 R2。R2 在 Cloudflare 后台启用后，把下面三行取消注释再 deploy 一次即可。
+# [[r2_buckets]]
+# binding = "BUCKET"
+# bucket_name = "store-crm-photos"
+
+# 每天 01:10 UTC = 北京时间 09:10 跑池子流转
+[triggers]
+crons = ["10 1 * * *"]
+
+[vars]
+APP_NAME = "道未家居 · 客户全流程"

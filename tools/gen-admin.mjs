@@ -1,0 +1,14 @@
+import fs from "node:fs";
+import crypto from "node:crypto";
+const line = fs.readFileSync("accounts.txt", "utf8").split(/\r?\n/).find(l => l.startsWith("admin\t"));
+if (!line) throw new Error("accounts.txt 里没有 admin 行");
+const pw = line.split("\t")[1].trim();
+const salt = crypto.randomBytes(16);
+const hash = crypto.pbkdf2Sync(pw, salt, 100000, 32, "sha256");
+const b64 = (b) => b.toString("base64");
+const sql = `INSERT INTO users(id,username,name,role,pass_hash,salt,must_change,active,created_at) VALUES (6,'admin','系统管理员','owner','${b64(hash)}','${b64(salt)}',1,1,'2026-12-14T00:00:00+08:00');`;
+let f = fs.readFileSync("init/users.sql", "utf8");
+f = f.replace(/\nINSERT INTO users\(id,username,name,role,pass_hash,salt,must_change,active,created_at\) VALUES \(6,'admin'[^\n]*/g, "");
+fs.writeFileSync("init/users.sql", f.trimEnd() + "\n" + sql + "\n");
+console.log("admin 行已写入 init/users.sql");
+console.log("users.sql 行数:", fs.readFileSync("init/users.sql","utf8").trim().split(/\r?\n/).length);
