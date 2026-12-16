@@ -22,7 +22,7 @@ const DEFAULT_WORKFLOW = {
   ],
 };
 // 推荐岗位（自定义角色 key → 名称），「载入推荐模板」时缺哪个建哪个
-export const TEMPLATE_ROLES = [["gm", "总经理"], ["scheme", "方案"], ["detail", "深化"], ["hw", "五金"], ["butler", "管家"]];
+export const TEMPLATE_ROLES = [["gm", "总经理"], ["scheme", "方案"], ["detail", "深化"], ["hw", "后端"], ["butler", "管家"]];
 
 const parseWf = (s) => { try { const w = JSON.parse(s); return Array.isArray(w.stages) && w.stages.length ? w : null; } catch { return null; } };
 export async function workflow(env) {

@@ -38,6 +38,8 @@ async function viewHome(v){
   const week = ['日','一','二','三','四','五','六'][new Date().getDay()];
   const mine = d.mine || 0, goal = d.goal || 0;
   const isBoss = ['owner','admin'].includes(S.me.role) || hasPerm('cust.view_all');
+  // 看全店的角色才显示客户大图表；岗位员工（销售/方案/深化/后端/管家等）只看自己的待办
+  const showCharts = isBoss;
 
   const od = d.overdue || [], td = d.todoDue || [];
   const STG = S.stages || [];
@@ -190,7 +192,7 @@ async function viewHome(v){
         <span>还差 <em>¥${money(c.deal_amount-c.paid_amount)}</em></span></div>`, GO_LIST_FOLLOW)}</div>
   </div>
 
-  <div class="two" style="margin-top:12px">
+  ${showCharts ? `<div class="two" style="margin-top:12px">
     <div class="card"><h3>客户阶段分布 <span class="hint" style="font-weight:400">共 ${totalC} 户 · 从新增到结案</span></h3>
       <div class="sbar">${sbar}</div>
       <div class="slegend">${slegend}</div></div>
@@ -203,7 +205,7 @@ async function viewHome(v){
     <div class="card"><h3>近 12 个月新增客户${preN?` <span class="hint" style="font-weight:400">本月 ${curN} 位 · 环比 ${mom}</span>`:''}</h3>${trSvg}</div>
   </div>
 
-  <div class="card" style="margin-top:12px"><h3>业绩排行 <span class="hint" style="font-weight:400">按成交额</span></h3>${rankHtml}</div>`;
+  <div class="card" style="margin-top:12px"><h3>业绩排行 <span class="hint" style="font-weight:400">按成交额</span></h3>${rankHtml}</div>` : ''}`;
   // 老板首页：订单实时动态（有本店视图权限者可见），12 秒轮询增量
   if(isBoss){
     const feedWrap=document.createElement('div'); feedWrap.innerHTML=renderFeedCard();
@@ -1710,18 +1712,34 @@ async function feedPoll(){
 function startFeed(){ stopFeed(); feedPoll(); FEED_TIMER=setInterval(feedPoll,4000); }
 function stopFeed(){ if(FEED_TIMER){ clearInterval(FEED_TIMER); FEED_TIMER=null; } }
 
-/* ================= 我的待办（交付项目 + 问题单，按职责推导） ================= */
+/* ================= 我的待办（交付项目 + 问题单，按岗位差异化） ================= */
+/* 岗位配方：每个角色决定看哪几段、标题文案、以及项目段按阶段关键词过滤（空=不过滤） */
+const HOME_RECIPE = {
+  owner:    { order:['proj','issue','review','pending'], projTitle:'待推进的交付（全店）', issueTitle:'待处理工单' },
+  admin:    { order:['proj','issue','review','pending'], projTitle:'待推进的交付（全店）', issueTitle:'待处理工单' },
+  manager:  { order:['proj','issue','review','pending'], projTitle:'待推进的交付（本店）', issueTitle:'待处理工单' },
+  gm:       { order:['proj','issue','review','pending'], projTitle:'待推进的交付', issueTitle:'待处理工单' },
+  sales:    { order:['proj','issue'],                    projTitle:'我要交接/跟进的单', issueTitle:'我的工单' },
+  scheme:   { order:['proj','issue'], projKw:['方案'],    projTitle:'待我出/确认方案',  issueTitle:'设计类问题' },
+  detail:   { order:['proj','issue'], projKw:['深化','图纸','下单'], projTitle:'待我深化/出图/下单', issueTitle:'工厂/木作问题' },
+  hw:       { order:['issue','proj'], projKw:['到货','发货','下单'], projTitle:'待跟进的到货/下单', issueTitle:'五金/补件问题' },
+  butler:   { order:['proj','issue','review'],            projTitle:'待我送装/验收',  issueTitle:'我提报的售后' },
+};
 async function renderWorkbench(){
   let w; try{ w=await api('/workbench'); }catch(e){ return ''; }
-  const sec=(title,color,rows,fn,emptyTxt)=> rows&&rows.length
+  const role = S.me.role || 'sales';
+  const rec = HOME_RECIPE[role] || HOME_RECIPE.sales;
+  const projRows = rec.projKw ? (w.projects||[]).filter(p=> rec.projKw.some(kw=>String(p.stage||'').includes(kw))) : (w.projects||[]);
+  const sec=(title,color,rows,fn)=> rows&&rows.length
     ? `<div class="todo"><h4><i style="background:${color}"></i>${title}<b>${rows.length}</b></h4>${rows.slice(0,6).map(fn).join('')}</div>` : '';
   const projFn=p=>`<div class="ti" onclick="openProj(${p.id})"><b>${esc(p.cname||'')} · ${esc(p.name)}</b><span>${esc(p.stage)}${p.next_step?' · '+esc(p.next_step):''}${p.due_date?' · 约定 '+esc(p.due_date):''}</span></div>`;
   const issueFn=i=>`<div class="ti" onclick="openProj(${i.project_id})"><b>${esc(i.cname||'')} · ${esc(i.project_name||'')}</b><span>${esc(i.type)}：${esc(i.descr||'')}${i.due_at?' · 期限 '+esc(i.due_at):''}</span></div>`;
-  const blocks=[
-    sec('待我推进的交付', '#2f6bff', w.projects, projFn),
-    sec('待我处理的工单', '#d97706', w.issues, issueFn),
-    sec('待我复核', '#7a2fd6', w.review, issueFn),
-    sec('待派单', '#dc3227', w.pending, issueFn),
-  ].filter(Boolean).join('');
+  const pool = {
+    proj:    sec(rec.projTitle||'待推进的交付', '#2f6bff', projRows, projFn),
+    issue:   sec(rec.issueTitle||'待处理工单', '#d97706', w.issues, issueFn),
+    review:  sec('待我复核', '#7a2fd6', w.review, issueFn),
+    pending: sec('待派单', '#dc3227', w.pending, issueFn),
+  };
+  const blocks = rec.order.map(k=>pool[k]).filter(Boolean).join('');
   return blocks ? `<div class="card" style="margin-top:12px"><h3>我的待办 <span class="hint" style="font-weight:400">轮到你的活，办完自动消失</span></h3><div class="todo-grid">${blocks}</div></div>` : '';
 }

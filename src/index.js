@@ -219,7 +219,7 @@ const ROLE_RANK = { sales: 1, manager: 2, owner: 3, admin: 4 };
 const ROLE_NAME = { owner: "老板", manager: "店长", sales: "销售", admin: "系统管理员" };
 const BUILTIN_ROLES = ["owner", "manager", "sales", "admin"];
 /* 首次启动预置的岗位（自定义角色）：总经理沿用店长权限，其余按销售基线，老板可在「角色与权限」里改或删 */
-const DEFAULT_CUSTOM_ROLES = [["gm", "总经理", "manager"], ["scheme", "方案", "sales"], ["detail", "深化", "sales"], ["hw", "五金", "sales"], ["butler", "管家", "sales"]];
+const DEFAULT_CUSTOM_ROLES = [["gm", "总经理", "manager"], ["scheme", "方案", "sales"], ["detail", "深化", "sales"], ["hw", "后端", "sales"], ["butler", "管家", "sales"]];
 const canSeeAll = (r) => (r?.perms?.["cust.view_all"] ? 1 : 0);
 // users.role 的 CHECK 约束已移除（2026-12 迁移）：自定义角色直接落真实 role key；历史 r:<role>|<账号> 前缀仍兼容
 
