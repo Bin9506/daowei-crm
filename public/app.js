@@ -1542,7 +1542,7 @@ async function projTab(t){
   } else if (t === 'log') {
     const canAdv = hasPerm('project.advance') && active, canCorr = hasPerm('project.correct') && active, canEdit = hasPerm('project.edit') && active;
     const next = st[ci+1];
-    const KIND = { shipping: '送货', install: '安装', note: '备注', drawing: '图纸', stage: '阶段推进', correct: '阶段更正' };
+    const KIND = { create: '创建', shipping: '送货', install: '安装', note: '备注', drawing: '图纸', stage: '阶段推进', correct: '阶段更正' };
     body = `<div class="card" style="margin-bottom:12px">
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         ${canAdv&&next?`<button class="sm pri" onclick="askAdvance()">推进到「${esc(next.name)}」</button>`:''}

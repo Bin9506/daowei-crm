@@ -126,13 +126,14 @@ export async function projectRoutes(ctx) {
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       cid, name, addr, String(b.ref_no || "").trim().slice(0, 40) || null, ownerId, wf.stages[0].key, due,
       String(b.handover_note || "").trim().slice(0, 500) || null, ownerId, JSON.stringify(wf), idem || null, me.id, now, now).run();
+    await q("UPDATE projects SET next_step=? WHERE id=?", wf.stages[0].name, Number(r.meta.last_row_id)).run();
     const id = Number(r.meta.last_row_id);
     if (b.drawing_key) {
       await q("INSERT INTO attachments(entity,entity_id,kind,version,key,mime,size,note,uploaded_by,uploaded_name,created_at) VALUES('project',?,'drawing',1,?,?,?,?,?,?,?)",
         id, String(b.drawing_key), b.drawing_mime || "image/jpeg", Number(b.drawing_size) || 0, "创建时上传", me.id, me.name, now).run();
       await q("UPDATE projects SET drawing_version=1, drawing_key=? WHERE id=?", String(b.drawing_key), id).run();
     }
-    await q("INSERT INTO project_nodes(project_id,kind,note,actor_id,actor_name,created_at) VALUES(?,?,?,?,?,?)", id, "note", "创建交付项目" + (b.handover_note ? "：" + String(b.handover_note).slice(0, 200) : ""), me.id, me.name, now).run();
+    await q("INSERT INTO project_nodes(project_id,kind,note,actor_id,actor_name,created_at) VALUES(?,?,?,?,?,?)", id, "create", "创建交付项目" + (b.handover_note ? "：" + String(b.handover_note).slice(0, 200) : ""), me.id, me.name, now).run();
     await audit(env, me, "project", id, "create", c.name, name, "");
     return json({ ok: true, id });
   }

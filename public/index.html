@@ -852,8 +852,8 @@ function render(){
   const v = $('#view');
   if(S.tab==='home') viewHome(v);
   else if(S.tab==='board') viewBoard(v);
+  else if(S.tab==='proj') viewProj(v);
   else if(S.tab==='list') viewList(v);
-  else if(S.tab==='warn') viewWarn(v);
   else if(S.tab==='stats') viewStats(v);
   else if(S.tab==='admin') viewAdmin(v);
   const w = $('#who'); if(w) w.textContent = (S.me.name||'') + (S.roles[S.me.role] && S.roles[S.me.role]!==S.me.name ? ' · '+S.roles[S.me.role] : '');
