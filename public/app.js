@@ -1895,7 +1895,10 @@ function evtLine(e){
 function renderFeedCard(){
   const open = S.cache.feedOpen !== false;
   return `<div class="card" id="feedCard"><h3><span>订单实时动态</span><span class="hint" id="feedSync" style="font-weight:400">同步中…</span>
-    <button class="sm ghost" style="margin-left:auto" onclick="toggleFeed()">${open?'收起':'展开'}</button></h3>
+    <span style="margin-left:auto;display:flex;gap:6px">
+      <button class="sm pri" onclick="openEventsAll()">查看全部</button>
+      <button class="sm ghost" onclick="toggleFeed()">${open?'收起':'展开'}</button>
+    </span></h3>
     <div class="feed" id="feed" style="${open?'':'display:none'}"><p class="hint">加载中…</p></div></div>`;
 }
 function toggleFeed(){ S.cache.feedOpen = S.cache.feedOpen === false; const f=document.getElementById('feed'); const card=document.getElementById('feedCard'); if(f){ f.style.display = S.cache.feedOpen ? '' : 'none'; } const b=card&&card.querySelector('h3 button'); if(b) b.textContent = S.cache.feedOpen ? '收起' : '展开'; }
@@ -2268,4 +2271,28 @@ function openMoreNav(){
   const rest = tabs.length > 4 ? tabs.slice(4) : [];
   openModal(`<div class="mhead"><h3>更多</h3><button class="ghost" style="flex:0 0 auto;width:36px;height:36px;padding:0;border-radius:9px;color:var(--mut);font-size:16px;line-height:1" onclick="closeModal()">✕</button></div>
     <div style="display:flex;flex-direction:column;gap:8px">${rest.map(([k,n])=>`<button class="sm" style="text-align:left" onclick="closeModal();go('${k}')">${esc(n)}</button>`).join('')}</div>`);
+}
+
+/* ================= 全部动态 ================= */
+let EV_ALL = { rows: [], oldest: 0, hasMore: true };
+async function openEventsAll(){
+  openModal(`<div class="mhead"><h3>订单实时动态 <span class="hint" style="font-weight:400">按时间倒序 · 可见范围随权限</span></h3>
+    <button class="ghost" style="flex:0 0 auto;width:36px;height:36px;padding:0;border-radius:9px;color:var(--mut);font-size:16px;line-height:1" onclick="closeModal()">✕</button></div>
+    <div id="evAllList" class="feed" style="max-height:60vh"><p class="hint">加载中…</p></div>
+    <div style="margin-top:10px" id="evAllMore"></div>`);
+  await eventsAllMore(true);
+}
+async function eventsAllMore(reset){
+  if (reset) EV_ALL = { rows: [], oldest: 0, hasMore: true };
+  if (!EV_ALL.hasMore) return;
+  const qs = EV_ALL.oldest ? ('?before=' + EV_ALL.oldest + '&limit=50') : '?since=0&limit=50';
+  let r; try{ r = await api('/events' + qs); }catch(e){ toast(e.message, 'bad'); return; }
+  const add = r.rows || [];
+  EV_ALL.rows = EV_ALL.rows.concat(add);
+  if (r.oldest) EV_ALL.oldest = r.oldest;
+  EV_ALL.hasMore = !!r.has_more && add.length > 0;
+  const box = document.getElementById('evAllList');
+  if (box) box.innerHTML = EV_ALL.rows.length ? EV_ALL.rows.map(evtLine).join('') : '<p class="hint">暂无动态</p>';
+  const more = document.getElementById('evAllMore');
+  if (more) more.innerHTML = EV_ALL.hasMore ? '<button class="sm" onclick="eventsAllMore()">加载更多</button>' : '<span class="hint">已显示全部 ' + EV_ALL.rows.length + ' 条</span>';
 }

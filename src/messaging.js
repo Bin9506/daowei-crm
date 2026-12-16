@@ -171,8 +171,9 @@ export async function messageRoutes(ctx) {
   /* 老板首页「订单实时动态」：since 增量拉取，按数据范围过滤 */
   if (p === "/events" && m === "GET") {
     const since = Number(url.searchParams.get("since")) || 0;
+    const before = Number(url.searchParams.get("before")) || 0;
     const limit = Math.min(100, Math.max(10, Number(url.searchParams.get("limit")) || 40));
-    const where = ["e.id>?"], args = [since];
+    const where = [before > 0 ? "e.id<?" : "e.id>?"], args = [before > 0 ? before : since];
     if (!canSeeAllProjects(me)) {
       // 只看自己参与的项目事件（项目主负责人/下一步责任人/客户归属）
       where.push(`(e.project_id IS NULL OR e.project_id IN (
@@ -190,7 +191,8 @@ export async function messageRoutes(ctx) {
       LEFT JOIN users a ON a.id=e.assignee_id
       WHERE ${where.join(" AND ")} ORDER BY e.id DESC LIMIT ?`, ...args, limit).all()).results || [];
     const latest = rows.length ? rows[0].id : since;
-    return json({ rows, since: latest, server_time: nowISO() });
+    const oldest = rows.length ? rows[rows.length - 1].id : before;
+    return json({ rows, since: latest, oldest, has_more: rows.length === limit, server_time: nowISO() });
   }
 
   /* 五岗位工作台：跨「项目 + 问题单」的我的待办（按职责推导，不按岗位写死） */
