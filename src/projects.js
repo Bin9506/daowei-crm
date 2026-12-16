@@ -80,7 +80,7 @@ const idxOf = (wf, key) => wf.stages.findIndex((s) => s.key === key);
 
 export async function loadProject(env, me, id, can) {
   const p = await env.DB.prepare(`SELECT p.*, c.name cname, c.phone cphone, c.owner_id cowner,
-      o.name owner_name, eo.status owner_emp_status, a.name assignee_name, ea.status assignee_status, cb.name created_name
+      o.name owner_name, o.avatar owner_avatar, eo.status owner_emp_status, a.name assignee_name, a.avatar assignee_avatar, ea.status assignee_status, cb.name created_name
     FROM projects p JOIN customers c ON c.id=p.customer_id
     LEFT JOIN users o ON o.id=p.owner_id LEFT JOIN employees eo ON eo.user_id=p.owner_id
     LEFT JOIN users a ON a.id=p.assignee_id LEFT JOIN employees ea ON ea.user_id=p.assignee_id
@@ -139,7 +139,8 @@ export async function projectRoutes(ctx) {
     if (owner) { where.push("p.owner_id=?"); args.push(owner); }
     if (kw) { where.push("(p.name LIKE ? OR c.name LIKE ? OR p.ref_no LIKE ?)"); args.push(`%${kw}%`, `%${kw}%`, `%${kw}%`); }
     const rows = await q(`SELECT p.id,p.name,p.stage,p.status,p.due_date,p.next_step,p.updated_at,p.customer_id,p.owner_id,p.assignee_id,
-        c.name cname, o.name owner_name, a.name assignee_name,
+        p.workflow,
+        c.name cname, o.name owner_name, o.avatar owner_avatar, a.name assignee_name, a.avatar assignee_avatar,
         (SELECT COUNT(*) FROM issues i WHERE i.project_id=p.id AND i.status<>'closed') open_issues,
         (SELECT COUNT(*) FROM issues i WHERE i.project_id=p.id AND i.status<>'closed' AND i.type LIKE '%补件%') open_parts,
         (SELECT MAX(planned_at) FROM project_nodes n WHERE n.project_id=p.id AND n.done_at IS NULL AND n.planned_at IS NOT NULL) next_plan,
@@ -150,7 +151,12 @@ export async function projectRoutes(ctx) {
 
 
 
-    return json({ rows: (rows.results || []).map((r) => ({ ...r, stage_name: stageName(wf, r.stage) })), workflow: wf });
+    return json({ rows: (rows.results || []).map((r) => {
+      const rwf = parseWf(r.workflow) || wf;
+      const stg = (rwf.stages || []).find((x) => x.key === r.stage) || {};
+      return { ...r, stage_name: stageName(rwf, r.stage), stage_role: stg.role || "", current_assignee_name: r.assignee_name || r.owner_name || "",
+        current_avatar: r.assignee_avatar || r.owner_avatar || null };
+    }), workflow: wf });
   }
 
   /* ---------- 创建（客户详情里发起） ---------- */

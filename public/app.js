@@ -554,7 +554,7 @@ async function viewAdmin(v){
     const mine = x.id === S.me.id;
     const can = !mine && ((S.roles[x.role] && ({ sales: 1, manager: 2, owner: 3, admin: 4 })[x.role] || 2) < (S.myrank || 0));
     return `<tr style="--sc:${x.active ? 'var(--acc)' : '#c9cdd4'}">
-    <td class="t" data-l="账号"><b>${esc(x.username)}</b><span class="sub">${esc(x.name)}</span></td>
+    <td class="t" data-l="账号"><span class="psn">${avatar(x.name,26,x.avatar)}<span style="display:flex;flex-direction:column;line-height:1.25"><b>${esc(x.name)}</b><span class="sub">${esc(x.username)}</span></span></span></td>
     <td data-l="角色">${esc(S.roles[x.role] || x.role)}</td>
     <td data-l="名下">${x.cust_n || 0} 户</td>
     <td data-l="最近登录" class="hint">${x.last_login ? esc(x.last_login.slice(5, 16).replace('T', ' ')) : '从未'}</td>
@@ -637,7 +637,7 @@ ${isAdminAcc ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;
     <div class="logwrap"><table class="mob"><thead><tr><th>工号</th><th>姓名</th><th>部门</th><th>岗位</th><th>直属负责人</th><th>状态</th><th>账号</th><th>角色</th><th>操作</th></tr></thead><tbody>
     ${(S.cache.employees||[]).map(e=>`<tr>
       <td data-l="工号">${esc(e.employee_no)}</td>
-      <td data-l="姓名"><b>${esc(e.name)}</b>${(e.cust_n||e.proj_n||e.issue_n)?`<span class="sub">名下 客户${e.cust_n||0} · 项目${e.proj_n||0} · 工单${e.issue_n||0}</span>`:''}</td>
+      <td data-l="姓名"><span class="psn">${avatar(e.name, 26, e.avatar)}<b>${esc(e.name)}</b></span>${(e.cust_n||e.proj_n||e.issue_n)?`<span class="sub">名下 客户${e.cust_n||0} · 项目${e.proj_n||0} · 工单${e.issue_n||0}</span>`:''}</td>
       <td data-l="部门">${esc(e.department||'—')}</td>
       <td data-l="岗位">${esc(e.position||'—')}</td>
       <td data-l="直属负责人">${esc(e.manager_name||'—')}</td>
@@ -1184,6 +1184,67 @@ async function saveSettings(){
   })}); S.channels = ch; toast('规则已保存', 'ok'); S.dash = null; viewAdmin($('#view')); }
   catch(e){ toast(e.message, 'bad'); }
 }
+/* ===== 50 个可爱头像（DIY）===== */
+const AVATARS = [
+  ['cat','🐱','#ffe6cc','#ffb877'], ['dog','🐶','#e0f2fe','#7dd3fc'], ['bear','🐻','#fde7d3','#d6a06a'],
+  ['panda','🐼','#f1f5f9','#cbd5e1'], ['rabbit','🐰','#ffe4ef','#ffa7c4'], ['fox','🦊','#ffedd5','#fdba74'],
+  ['koala','🐨','#e7e9ee','#a8b0bd'], ['tiger','🐯','#ffedd5','#fb923c'], ['lion','🦁','#fef3c7','#fbbf24'],
+  ['cow','🐮','#f8fafc','#dbe3ee'], ['pig','🐷','#ffe4ef','#f9a8d4'], ['frog','🐸','#dcfce7','#86efac'],
+  ['monkey','🐵','#fde7d3','#e2b07a'], ['chick','🐥','#fef9c3','#fde047'], ['penguin','🐧','#e0f2fe','#93c5fd'],
+  ['octopus','🐙','#ffe4ef','#f472b6'], ['unicorn','🦄','#ede9fe','#c4b5fd'], ['dolphin','🐬','#e0f2fe','#60a5fa'],
+  ['whale','🐳','#dbeafe','#93c5fd'], ['turtle','🐢','#dcfce7','#4ade80'], ['bunny2','🐇','#fce7f3','#f9a8d4'],
+  ['hamster','🐹','#fde7d3','#fcd34d'], ['owl','🦉','#f1f5f9','#94a3b8'], ['bee','🐝','#fef9c3','#facc15'],
+  ['ladybug','🐞','#fee2e2','#f87171'], ['butterfly','🦋','#e0f2fe','#a78bfa'], ['snail','🐌','#f5f0e6','#c9b79c'],
+  ['crab','🦀','#fee2e2','#fb7185'], ['fish','🐠','#e0f2fe','#22d3ee'], ['sheep','🐑','#f8fafc','#dbe3ee'],
+  ['hedgehog','🦔','#fde7d3','#c6a17a'], ['deer','🦌','#fde7d3','#d19a5c'], ['swan','🦢','#f8fafc','#e2e8f0'],
+  ['flamingo','🦩','#ffe4ef','#fb93c5'], ['parrot','🦜','#dcfce7','#34d399'], ['dino','🦖','#dcfce7','#4ade80'],
+  ['star','⭐','#fef9c3','#fbbf24'], ['heart','💗','#ffe4ef','#fb7185'], ['flower','🌸','#ffe4ef','#f9a8d4'],
+  ['sun','🌞','#fef3c7','#fbbf24'], ['moon','🌙','#ede9fe','#a78bfa'], ['rainbow','🌈','#e0f2fe','#a5b4fc'],
+  ['clover','🍀','#dcfce7','#4ade80'], ['peach','🍑','#ffe4ef','#fb923c'], ['strawberry','🍓','#fee2e2','#f87171'],
+  ['watermelon','🍉','#dcfce7','#fb7185'], ['avocado','🥑','#dcfce7','#84cc16'], ['donut','🍩','#fde7d3','#f0abfc'],
+  ['cupcake','🧁','#fce7f3','#f9a8d4'], ['crown','👑','#fef3c7','#fbbf24'],
+];
+const AV_MAP = Object.fromEntries(AVATARS.map(([id,emo,light,dark])=>[id,{emo,light,dark}]));
+const AV_COLORS = ['#2f6bff','#0c9d3f','#7a2fd6','#d97706','#0d9488','#dc3227','#475467','#0891b2'];
+function avColor(name){ const s = String(name||'?'); let h = 0; for (let i=0;i<s.length;i++) h = (h*31 + s.charCodeAt(i)) % 100000; return AV_COLORS[h % AV_COLORS.length]; }
+/* src: 'avatar:<id>' 选中的头像；data:image 图片；空 -> 按姓名稳定随机一个可爱头像（不含字母） */
+function avatarOf(name, src){
+  const m = /^avatar:([a-z0-9_-]+)$/i.exec(String(src||''));
+  if (m && AV_MAP[m[1]]) return AV_MAP[m[1]];
+  const s = String(name||'?'); let h = 0; for (let i=0;i<s.length;i++) h = (h*31 + s.charCodeAt(i)) % 100000;
+  return AVATARS[h % AVATARS.length] ? { emo: AVATARS[h % AVATARS.length][1], light: AVATARS[h % AVATARS.length][2], dark: AVATARS[h % AVATARS.length][3] } : { emo:'🐱', light:'#ffe6cc', dark:'#ffb877' };
+}
+function avatar(name, size, src){
+  const sz = size || 22, av = String(src||'');
+  const st = 'width:'+sz+'px;height:'+sz+'px;border-radius:50%;flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;overflow:hidden;font-size:'+Math.round(sz*0.6)+'px;line-height:1';
+  if(/^data:image\//.test(av)) return '<span class="avt" title="'+esc(name||'')+'" style="'+st+'"><img src="'+av+'" alt="" style="width:100%;height:100%;object-fit:cover"></span>';
+  const A = avatarOf(name, av);
+  return '<span class="avt" title="'+esc(name||'')+'" style="'+st+';background:linear-gradient(140deg,'+A.light+','+A.dark+')">'+A.emo+'</span>';
+}
+function person(name, size, src){
+  if(!name) return '<span class="hint">—</span>';
+  return '<span class="psn">'+avatar(name,size||22,src)+'<span>'+esc(name)+'</span></span>';
+}
+/* 头像选择器（50 个可爱头像，可 DIY） */
+function avatarPicker(current, targetId){
+  const cur = String(current||'');
+  const cells = AVATARS.map(([id,emo,light,dark]) =>
+    '<button type="button" class="avpick '+(cur==='avatar:'+id?'on':'')+'" data-av="avatar:'+id+'" onclick="pickAvatar(this)" style="background:linear-gradient(140deg,'+light+','+dark+')" title="'+esc(id)+'">'+emo+'</button>'
+  ).join('');
+  return '<div class="avgrid" id="'+targetId+'">'+cells+'</div>';
+}
+function pickAvatar(el){
+  const grid = el.closest('.avgrid'); if(!grid) return;
+  grid.querySelectorAll('.avpick').forEach(x=>x.classList.remove('on'));
+  el.classList.add('on');
+  grid.dataset.value = el.dataset.av;
+}
+function avatarPickerValue(targetId, curName){
+  const g = document.getElementById(targetId); if(!g) return '';
+  const v = g.dataset.value || '';
+  if (v) return v;
+  const on = g.querySelector('.avpick.on'); return on ? on.dataset.av : '';
+}
 const ROLE_TPL_OPTS = [['','默认(按角色标识)'],['sales','销售工作台'],['scheme','方案工作台'],['detail','深化工作台'],['hw','后端工作台'],['butler','交付工作台'],['finance','财务工作台'],['manager','店长/管理台']];
 const ROLE_STG_OPTS = [['','不指定'],['sales','销售（待交接）'],['scheme','方案（方案阶段）'],['detail','深化（深化/图纸/下单）'],['hw','后端（待到货/已到货）'],['butler','交付（安装/验收）'],['owner','老板（结案）']];
 const roleOptHtml = (opts, cur) => opts.map(([v,t])=>'<option value="'+v+'" '+(v===(cur||'')?'selected':'')+'>'+esc(t)+'</option>').join('');
@@ -1599,7 +1660,7 @@ async function viewProj(v){
         const plan = r.next_plan ? String(r.next_plan).slice(0,10) : '';
         return `<div class="kcard" onclick="openProj(${r.id})">
           <div class="kt">${esc(r.cname||'')} · ${esc(r.name)}</div>
-          <div class="ks"><span>负责人 ${esc(r.owner_name||'—')}</span><span>下一步 ${esc(r.assignee_name||'—')}</span></div>
+          <div class="ks">${person(r.owner_name, 18, r.owner_avatar)}<span>→</span>${person(r.assignee_name, 18, r.assignee_avatar)}</div>
           <div class="ks">${r.due_date ? '<span' + (overdue?' class="risk"':'') + '>约定 ' + esc(r.due_date) + ' ' + (overdue?'· 逾期':'') + '</span>' : ''}${plan ? '<span' + (r.overdue?' class="risk"':'') + '>计划 ' + esc(plan) + '</span>' : ''}${r.open_issues ? '<span class="risk">问题 ' + r.open_issues + '</span>' : ''}</div>
         </div>`;
       }).join('') : '<div class="kempty">暂无订单</div>'
@@ -1608,7 +1669,7 @@ async function viewProj(v){
   const today = new Date(Date.now()+8*3600e3).toISOString().slice(0,10);
   const row = r => `<button class="prow" onclick="openProj(${r.id})">
     <div class="l1"><b>${esc(r.cname)} · ${esc(r.name)}</b><span class="tag acc">${esc(r.stage_name)}</span></div>
-    <div class="l2"><span>负责人 ${esc(r.owner_name||'—')}</span>${r.due_date?`<span>约定 ${esc(r.due_date)}</span>`:''}${r.next_plan?`<span class="${r.overdue?'tag risk':''}">计划 ${esc(String(r.next_plan).slice(0,10))}</span>`:''}${r.open_issues?`<span class="tag risk">${r.open_parts?'待补件 · ':''}${r.open_issues} 个未关闭问题</span>`:''}</div>
+    <div class="l2"><span>阶段人 ${person(r.assignee_name||r.owner_name)}</span>${r.due_date?`<span>约定 ${esc(r.due_date)}</span>`:''}${r.next_plan?`<span class="${r.overdue?'tag risk':''}">计划 ${esc(String(r.next_plan).slice(0,10))}</span>`:''}${r.open_issues?`<span class="tag risk">${r.open_parts?'待补件 · ':''}${r.open_issues} 个未关闭问题</span>`:''}</div>
     <div class="nx">下一步：${esc(r.next_step||'—')}<span>${r.assignee_name?' · '+esc(r.assignee_name):''}</span></div>
   </button>`;
   const scopeTxt = f.scope === 'all' ? '本店全部' : '我的进行中';
@@ -1984,8 +2045,15 @@ function empList(){ return S.cache.employees||[]; }
 function empEdit(id){
   const e = id ? empList().find(x=>x.id===id) : null;
   const mgrOpts = empList().filter(x=>!e||x.id!==e.id).map(x=>`<option value="${x.id}" ${e&&e.manager_id===x.id?'selected':''}>${esc(x.name)}（${esc(x.employee_no)}）</option>`).join('');
+  const curAv = e ? (e.avatar || '') : '';
   openModal(`<div class="mhead"><h3>${e?'编辑员工':'新增员工'}</h3></div>
-    <div class="row"><div><label>姓名 *</label><input id="emName" value="${e?esc(e.name):''}"></div>
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">
+      <span id="emAvPvw">${avatar(e?e.name:'', 52, curAv)}</span>
+      <div style="flex:1;min-width:0"><label>头像（点选下面 50 个可爱头像，可随时改）</label>
+        <div class="hint" id="emAvName">${curAv?'已选头像':'未选，默认按姓名自动分配'}</div></div>
+    </div>
+    ${avatarPicker(curAv, 'emAvGrid')}
+    <div class="row" style="margin-top:12px"><div><label>姓名 *</label><input id="emName" value="${e?esc(e.name):''}" oninput="if(typeof emPreAv==='function')emPreAv()"></div>
     <div><label>工号（留空自动生成）</label><input id="emNo" value="${e?esc(e.employee_no):''}" ${e?'disabled':''}></div></div>
     <div class="row"><div><label>部门</label><input id="emDept" value="${e?esc(e.department||''):''}" placeholder="如 销售部"></div>
     <div><label>岗位（多个用逗号分隔）</label><input id="emPos" value="${e?esc(e.position||''):''}" placeholder="如 销售,方案"></div></div>
@@ -1995,7 +2063,9 @@ function empEdit(id){
     <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="empSave(${id||0})">保存</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
 }
 async function empSave(id){
-  const body = { name:$('#emName').value.trim(), department:$('#emDept').value.trim(), position:$('#emPos').value.trim(), manager_id:Number($('#emMgr').value)||0, hire_date:$('#emHire').value, phone:$('#emPhone').value.trim() };
+  const nm = $('#emName').value.trim();
+  const av = avatarPickerValue('emAvGrid', nm);
+  const body = { name: nm, department:$('#emDept').value.trim(), position:$('#emPos').value.trim(), manager_id:Number($('#emMgr').value)||0, hire_date:$('#emHire').value, phone:$('#emPhone').value.trim(), avatar: av || '' };
   try{
     if(id) await api('/employees/'+id,{method:'PATCH',body:JSON.stringify(body)});
     else { const no=$('#emNo').value.trim(); if(no) body.employee_no=no; await api('/employees',{method:'POST',body:JSON.stringify(body)}); }
@@ -2379,4 +2449,12 @@ async function viewIssues(v){
       <div class="card">${rowsHtml}
         ${pages > 1 ? `<div style="display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-top:10px"><button class="sm" ${f.page<=0?'disabled':''} onclick="S.cache.issF.page=Math.max(0,${f.page}-1);viewIssues($('#view'))">上一页</button><span class="hint">${f.page+1} / ${pages}</span><button class="sm" ${f.page+1>=pages?'disabled':''} onclick="S.cache.issF.page=${f.page}+1;viewIssues($('#view'))">下一页</button></div>` : ''}
       </div>`;
+}
+
+function emPreAv(){
+  const g=document.getElementById('emAvGrid'); if(!g) return;
+  const pv=document.getElementById('emAvPvw'), nm=(document.getElementById('emName')||{}).value||'';
+  const val=avatarPickerValue('emAvGrid', nm);
+  if(pv) pv.innerHTML=avatar(nm, 52, val);
+  const lab=document.getElementById('emAvName'); if(lab) lab.textContent = val ? '已选头像' : '未选，默认按姓名自动分配';
 }

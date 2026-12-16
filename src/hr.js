@@ -27,7 +27,7 @@ export async function hrRoutes(ctx) {
 
   /* 可分配负责人：在职员工（含未开通账号的） */
   if (p === "/assignees" && m === "GET") {
-    const rows = (await q(DB, `SELECT e.id emp_id,e.employee_no,e.name,e.department,e.position,u.id,u.role
+    const rows = (await q(DB, `SELECT e.id emp_id,e.employee_no,e.name,e.department,e.position,e.avatar,u.id,u.role
       FROM employees e JOIN users u ON u.id=e.user_id WHERE e.status='active' AND u.active=1 ORDER BY e.id`).all()).results || [];
     const allRoles = (await q(DB, "SELECT user_id,role_key FROM user_roles").all()).results || [];
     const byUser = {};
@@ -38,7 +38,7 @@ export async function hrRoutes(ctx) {
       const keys = new Set([...(byUser[r.id] || []), r.role].filter(Boolean));
       for (const s of String(r.position || "").split(/[,，、\s]+/)) if (POS_ROLE[s]) keys.add(POS_ROLE[s]);
       for (const rk of [...keys]) { const rr = rolesMap[rk]; if (rr && rr.workflow_role) keys.add(rr.workflow_role); }
-      return { id: r.id, name: r.name, role: r.role || "", roles: [...keys], employee_no: r.employee_no, position: r.position || "", department: r.department || "" };
+      return { id: r.id, name: r.name, role: r.role || "", roles: [...keys], employee_no: r.employee_no, position: r.position || "", department: r.department || "", avatar: r.avatar || null };
     }) });
   }
 
@@ -101,6 +101,12 @@ export async function hrRoutes(ctx) {
     }
     const s = (k, col, max) => { if (b[k] !== undefined) { sets.push(col + "=?"); args.push(String(b[k] ?? "").trim().slice(0, max) || null); } };
     s("department", "department", 40); s("position", "position", 100); s("phone", "phone", 30); s("note", "note", 300); s("hire_date", "hire_date", 10);
+    if (b.avatar !== undefined) {
+      const av = String(b.avatar || "");
+      if (av && !/^avatar:[a-z0-9_-]+$/i.test(av) && !/^data:image\/(png|jpeg|webp|svg\+xml);base64,/.test(av)) return bad("头像格式不支持");
+      if (av.length > 400000) return bad("头像太大了");
+      sets.push("avatar=?"); args.push(av || null);
+    }
     if (b.manager_id !== undefined) {
       const mgr = Number(b.manager_id) || 0;
       if (mgr === e.id) return bad("直属负责人不能是自己");
@@ -119,6 +125,7 @@ export async function hrRoutes(ctx) {
     await q(DB, `UPDATE employees SET ${sets.join(",")} WHERE id=?`, ...args, e.id).run();
     if (e.user_id) {
       if (b.name !== undefined) await q(DB, "UPDATE users SET name=? WHERE id=?", String(b.name).trim().slice(0, 40), e.user_id).run();
+      if (b.avatar !== undefined) await q(DB, "UPDATE users SET avatar=? WHERE id=?", String(b.avatar || "") || null, e.user_id).run();
       if (statusChanged) {
         const active = statusChanged === "active" ? 1 : 0;
         await q(DB, "UPDATE users SET active=? WHERE id=?", active, e.user_id).run();
