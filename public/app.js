@@ -1704,7 +1704,7 @@ async function feedPoll(){
     const s=document.getElementById('feedSync'); if(s) s.textContent='最近同步 '+new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
   }catch(e){ const s=document.getElementById('feedSync'); if(s) s.textContent='同步失败，稍后重试'; }
 }
-function startFeed(){ stopFeed(); feedPoll(); FEED_TIMER=setInterval(feedPoll,12000); }
+function startFeed(){ stopFeed(); feedPoll(); FEED_TIMER=setInterval(feedPoll,4000); }
 function stopFeed(){ if(FEED_TIMER){ clearInterval(FEED_TIMER); FEED_TIMER=null; } }
 
 /* ================= 我的待办（交付项目 + 问题单，按职责推导） ================= */
