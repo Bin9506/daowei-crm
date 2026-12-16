@@ -731,8 +731,8 @@ td{font-variant-numeric:tabular-nums}
     </div>
     <div class="lg-body">
       <div id="lgErr"></div>
-      <label for="lu">账号</label><input id="lu" autocomplete="username" autocapitalize="none" placeholder="如 zhangsan">
-      <label for="lp">密码</label><input id="lp" type="password" autocomplete="current-password" placeholder="请输入密码">
+      <label for="lu">账号</label><input id="lu" onkeydown="if(event.key==='Enter')doLogin()" autocomplete="username" autocapitalize="none" placeholder="如 zhangsan">
+      <label for="lp">密码</label><input id="lp" onkeydown="if(event.key==='Enter')doLogin()" type="password" autocomplete="current-password" placeholder="请输入密码">
       <div style="margin-top:20px"><button class="pri" onclick="doLogin()">登 录</button></div>
     </div>
   </div>
