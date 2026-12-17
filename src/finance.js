@@ -57,6 +57,112 @@ export async function financeRoutes(ctx) {
     return json({ rows });
   }
 
+  /* 应收账款：按项目列出合同额/已收/未收/约定基准日/逾期/账龄（finance.view；无 project.view_all 只看自己负责或参与的项目） */
+  if (p === "/finance/receivables" && m === "GET") {
+    if (!can(me, "finance.view")) return bad("当前角色没有财务查看权限", 403);
+    const where = ["1=1"], args = [];
+    if (!can(me, "project.view_all")) { where.push("(p.owner_id=? OR p.assignee_id=? OR p.created_by=? OR c.owner_id=?)"); args.push(me.id, me.id, me.id, me.id); }
+    const ownerId = Number(url.searchParams.get("owner_id")) || 0;
+    if (ownerId) { where.push("p.owner_id=?"); args.push(ownerId); }
+    const raw = (await q(`SELECT p.id project_id,p.name project_name,p.status,p.stage,
+        c.id customer_id,c.name customer_name,c.code customer_code,
+        COALESCE((SELECT SUM(pay.amount) FROM payments pay WHERE pay.project_id=p.id),0) paid,
+        (SELECT SUM(ct.amount) FROM contracts ct WHERE ct.project_id=p.id AND ct.status IN ('active','changed','done')) contract_sum,
+        p.contract_amount,p.due_date,p.install_at,
+        (SELECT MAX(substr(ac.at,1,10)) FROM acceptances ac WHERE ac.project_id=p.id AND ac.at IS NOT NULL AND substr(ac.at,1,10)<>'') accept_date,
+        o.id owner_id,o.name owner_name
+      FROM projects p JOIN customers c ON c.id=p.customer_id
+      LEFT JOIN users o ON o.id=p.owner_id
+      WHERE ${where.join(" AND ")}
+      ORDER BY p.id DESC LIMIT 1000`, ...args).all()).results || [];
+    const today = nowCN().slice(0, 10);
+    const d10 = (v) => { const s = String(v || "").slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null; };
+    const days = (d) => Math.round((Date.parse(today + "T00:00:00+08:00") - Date.parse(d + "T00:00:00+08:00")) / 86400000);
+    const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+    let rows = raw.map(r => {
+      const paid = r2(r.paid);
+      const csum = r2(r.contract_sum);
+      const contract = csum > 0 ? csum : r2(r.contract_amount);
+      const unpaid = r2(Math.max(0, contract - paid));
+      const acceptDate = d10(r.accept_date), installDate = d10(r.install_at), dueDate = d10(r.due_date);
+      const base_date = acceptDate || installDate || dueDate;
+      const base_source = acceptDate ? "acceptance" : (installDate ? "install" : (dueDate ? "due" : null));
+      const overdue_days = base_date && base_date < today && unpaid > 0 ? days(base_date) : 0;
+      const overdue_amount = overdue_days > 0 ? unpaid : 0;
+      let aging = "未约定";
+      if (base_date) { const d = days(base_date); aging = d <= 30 ? "0-30" : (d <= 60 ? "31-60" : (d <= 90 ? "61-90" : "90+")); }
+      return { project_id: r.project_id, project_name: r.project_name, status: r.status, stage: r.stage,
+        customer_id: r.customer_id, customer_name: r.customer_name, customer_code: r.customer_code,
+        contract_amount: contract, paid, unpaid, base_date, base_source, overdue_days, overdue_amount, aging,
+        owner_id: r.owner_id, owner_name: r.owner_name };
+    });
+    if (url.searchParams.get("overdue_only") === "1") rows = rows.filter(r => r.overdue_amount > 0);
+    rows.sort((a, b) => b.overdue_amount - a.overdue_amount || b.overdue_days - a.overdue_days || b.unpaid - a.unpaid || b.project_id - a.project_id);
+    const totals = rows.reduce((t, r) => ({ contract_amount: t.contract_amount + r.contract_amount, paid: t.paid + r.paid,
+      unpaid: t.unpaid + r.unpaid, overdue_amount: t.overdue_amount + r.overdue_amount }),
+      { contract_amount: 0, paid: 0, unpaid: 0, overdue_amount: 0 });
+    for (const k of Object.keys(totals)) totals[k] = r2(totals[k]);
+    return json({ rows, totals });
+  }
+
+  /* 对账：区间内 payments 合计 vs customers.paid_amount，逐客户列出不一致 */
+  if (p === "/finance/reconciliation" && m === "GET") {
+    if (!can(me, "finance.view")) return bad("当前角色没有财务查看权限", 403);
+    const dateOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ""));
+    const from = String(url.searchParams.get("from") || "").trim().slice(0, 10);
+    const to = String(url.searchParams.get("to") || "").trim().slice(0, 10);
+    if (from && !dateOk(from)) return bad("起始日期格式应为 YYYY-MM-DD");
+    if (to && !dateOk(to)) return bad("截止日期格式应为 YYYY-MM-DD");
+    const join = ["pay.customer_id=c.id"], args = [];
+    if (from) { join.push("pay.pay_date>=?"); args.push(from); }
+    if (to) { join.push("pay.pay_date<=?"); args.push(to); }
+    const raw = (await q(`SELECT c.id customer_id,c.name customer_name,c.code customer_code,
+        COALESCE(SUM(pay.amount),0) pay_sum,COALESCE(c.paid_amount,0) paid_amount
+      FROM customers c LEFT JOIN payments pay ON ${join.join(" AND ")}
+      GROUP BY c.id
+      HAVING ABS(COALESCE(SUM(pay.amount),0)-COALESCE(c.paid_amount,0))>0.005
+      ORDER BY ABS(COALESCE(SUM(pay.amount),0)-COALESCE(c.paid_amount,0)) DESC,c.id DESC
+      LIMIT 1000`, ...args).all()).results || [];
+    const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+    const rows = raw.map(r => ({ customer_id: r.customer_id, customer_name: r.customer_name, customer_code: r.customer_code,
+      pay_sum: r2(r.pay_sum), paid_amount: r2(r.paid_amount), diff: r2(Number(r.pay_sum) - Number(r.paid_amount)) }));
+    const totals = rows.reduce((t, r) => ({ count: t.count + 1, pay_sum: t.pay_sum + r.pay_sum, paid_amount: t.paid_amount + r.paid_amount, diff: t.diff + r.diff }),
+      { count: 0, pay_sum: 0, paid_amount: 0, diff: 0 });
+    for (const k of ["pay_sum", "paid_amount", "diff"]) totals[k] = r2(totals[k]);
+    return json({ rows, totals });
+  }
+
+  /* 退款报表：区间内退款申请列表 + 按状态合计 */
+  if (p === "/finance/refunds" && m === "GET") {
+    if (!can(me, "finance.view")) return bad("当前角色没有财务查看权限", 403);
+    const dateOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ""));
+    const from = String(url.searchParams.get("from") || "").trim().slice(0, 10);
+    const to = String(url.searchParams.get("to") || "").trim().slice(0, 10);
+    if (from && !dateOk(from)) return bad("起始日期格式应为 YYYY-MM-DD");
+    if (to && !dateOk(to)) return bad("截止日期格式应为 YYYY-MM-DD");
+    const where = ["1=1"], args = [];
+    if (!can(me, "project.view_all")) { where.push("(r.project_id IS NULL OR p.owner_id=? OR p.assignee_id=? OR p.created_by=? OR c.owner_id=?)"); args.push(me.id, me.id, me.id, me.id); }
+    if (from) { where.push("substr(r.created_at,1,10)>=?"); args.push(from); }
+    if (to) { where.push("substr(r.created_at,1,10)<=?"); args.push(to); }
+    const raw = (await q(`SELECT r.id,r.customer_id,r.project_id,r.payment_id,r.amount,r.reason,r.status,
+        r.requested_by,r.requested_name,r.requested_at,
+        r.approved_by,r.approved_name,r.approved_at,r.approve_note,
+        r.executed_by,r.executed_name,r.executed_at,r.created_at,
+        c.name customer_name,p.name project_name
+      FROM refund_requests r
+      LEFT JOIN customers c ON c.id=r.customer_id
+      LEFT JOIN projects p ON p.id=r.project_id
+      WHERE ${where.join(" AND ")}
+      ORDER BY r.created_at DESC,r.id DESC LIMIT 1000`, ...args).all()).results || [];
+    const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+    const rows = raw.map(r => ({ ...r, amount: r2(r.amount) }));
+    const by_status = {};
+    for (const st of ["pending", "approved", "rejected", "executed", "cancelled"]) by_status[st] = { count: 0, amount: 0 };
+    for (const r of rows) { const b = by_status[r.status] || (by_status[r.status] = { count: 0, amount: 0 }); b.count++; b.amount = r2(b.amount + r.amount); }
+    const totals = { count: rows.length, amount: r2(rows.reduce((a, r) => a + r.amount, 0)), by_status };
+    return json({ rows, by_status, totals });
+  }
+
   /* 设置订单合同金额 */
   if (p === "/finance/contract" && m === "POST") {
     if (!can(me, "finance.write_contract")) return bad("当前角色没有「设置合同金额」权限", 403);
