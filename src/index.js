@@ -982,6 +982,17 @@ async function api(req, env, url) {
       dlvByOwner[k] = (dlvByOwner[k] || 0) + (r.n || 0);
     }
     // 每人自己的合同额 / 已收 / 待收（按明细聚合；日期区间与负责人范围和页面筛选一致）
+    // 成交口径（规划 15.1）：成交金额按「有效合同签订日期」统计（active/changed/done；草稿、已取消不算）
+    const cW = ["status IN ('active','changed','done')"], cA = [];
+    if (from) { cW.push("sign_date>=?"); cA.push(from); }
+    if (to) { cW.push("sign_date<=?"); cA.push(to); }
+    const cSql = cW.join(" AND ");
+    const [contractDeal, contractMonth, contractSales] = await Promise.all([
+      one(env, `SELECT COALESCE(SUM(amount),0) deal, COUNT(*) n FROM contracts WHERE ${cSql}`, ...cA).catch(() => ({ deal: 0, n: 0 })),
+      all(env, `SELECT substr(sign_date,1,7) ym, COUNT(*) n, COALESCE(SUM(amount),0) deal FROM contracts WHERE ${cSql} GROUP BY ym ORDER BY ym`, ...cA).catch(() => []),
+      all(env, `SELECT sales_id, COUNT(*) n, COALESCE(SUM(amount),0) deal FROM contracts WHERE ${cSql} GROUP BY sales_id`, ...cA).catch(() => []),
+    ]);
+    const contractBySales = {}; for (const r of contractSales) contractBySales[r.sales_id == null ? "null" : String(r.sales_id)] = r;
     const moneyByOwner = {};
     for (const r of await all(env, `SELECT COALESCE(owner_id,-1) oid, COALESCE(SUM(deal_amount),0) deal,
         COALESCE(SUM(paid_amount),0) paid,
@@ -995,6 +1006,7 @@ async function api(req, env, url) {
         winRateValid: pct(r.win, valid),     // 净成交率：成交 / 有效客户
         quoteRate: pct(r.quote, r.n), depRate: pct(r.dep, r.n), voidRate: pct(r.void, r.n),
         paid: (moneyByOwner[key]?.paid) || 0, unpaid: (moneyByOwner[key]?.unpaid) || 0, deal: (moneyByOwner[key]?.deal) || 0, deliv: dlvByOwner[key] || 0,
+        dealContract: (contractBySales[key]?.deal) || 0, contractN: (contractBySales[key]?.n) || 0,
         collectRate: pct(r.paid || 0, r.deal || 0) };
     });
     const prevAmt = R("prev")[0] || { deal: 0, n: 0, win: 0 };
@@ -1012,6 +1024,7 @@ async function api(req, env, url) {
       touchRate: pct(totTouch, totN), quoteRate: pct(totQuote, totN), depRate: pct(totDep, totN),
       winRate: pct(totWin, totN), winRateValid: pct(totWin, totN - (pools.find(x => x.pool === "无效") || { n: 0 }).n) };
     return json({ range: { from, to, label: range ? range.label : (from || to ? "自定义" : "全部") }, funnel, pools, amt,
+      contracts: { deal: contractDeal?.deal || 0, n: contractDeal?.n || 0, by_month: contractMonth || [] },
       byOwner: R("byOwner"), cohort: R("cohort"), warn: warn || {}, chans, people, trend: R("trend"), conv,
       prev: { deal: prevAmt.deal || 0, n: prevAmt.n || 0, win: prevAmt.win || 0 },
       yoy: { deal: yoyAmt.deal || 0, n: yoyAmt.n || 0, win: yoyAmt.win || 0, from: yr ? yr.from : "", to: yr ? yr.to : "" },

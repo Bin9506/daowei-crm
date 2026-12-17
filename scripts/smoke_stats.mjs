@@ -88,6 +88,22 @@ check("趋势图成交段与明细一致", trendWinApi === trendWinSql, `接口 
 // ⑥ 员工业绩行带离职标记字段（已删除员工要能标注，不与同名在职员工混淆）
 check("员工业绩行带 deleted 标记", (s.people || []).length > 0 && (s.people || []).every(p => typeof p.deleted === "boolean"));
 
+// ⑦ 成交口径：有效合同按签订日期统计（草稿/已取消不算）
+{
+  const [c1, cj] = await call("POST", "/api/contracts", { customer_id: 1, amount: 123456, sign_date: "2026-06-15", status: "draft", note: "口径测试" });
+  check("建一份草稿合同", c1 === 200 && cj?.id, `${c1} ${cj?.error || ""}`);
+  const cid = cj?.id;
+  let [s3, j3] = await call("GET", "/api/stats?range=all");
+  check("草稿合同不计入成交（按合同）", s3 === 200 && !(j3?.contracts?.by_month || []).some(x => x.ym === "2026-06" && x.deal === 123456), JSON.stringify(j3?.contracts?.by_month));
+  const [c2] = await call("PATCH", `/api/contracts/${cid}`, { status: "active" });
+  check("合同生效", c2 === 200, `${c2}`);
+  [s3, j3] = await call("GET", "/api/stats?range=all");
+  const m = (j3?.contracts?.by_month || []).find(x => x.ym === "2026-06");
+  check("生效合同按签订月份计入成交（按合同）", s3 === 200 && m && m.deal === 123456 && m.n === 1, JSON.stringify(j3?.contracts));
+  const [s4, j4] = await call("GET", "/api/stats?from=2026-07-01&to=2026-12-31");
+  check("合同口径随统计区间过滤（6 月合同不在下半年区间）", s4 === 200 && (j4?.contracts?.n || 0) === 0, `${s4} n=${j4?.contracts?.n}`);
+}
+
 db.close();
 srv.kill("SIGKILL"); await new Promise((r) => setTimeout(r, 800));
 console.log(fails ? `\n失败 ${fails} 项` : `\n全部通过 ${passes} 项`);

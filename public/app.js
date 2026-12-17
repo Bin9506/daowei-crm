@@ -536,7 +536,9 @@ async function viewStats(v){
     ${kpiCard('¥'+money(s.amt.quote), '报价', KIC.quote, C.violet, C.violetSoft)}
     ${kpiCard('¥'+money(s.amt.deal), '成交', KIC.deal, C.ok, C.okSoft)}
     ${kpiCard('¥'+money(s.amt.paid), '已收款', KIC.cash, C.warn, C.warnSoft)}
+    ${s.contracts && s.contracts.n ? kpiCard('¥'+money(s.contracts.deal), `成交（按合同签订）· ${s.contracts.n} 份`, KIC.deal, C.pri, C.priSoft) : ''}
   </div>
+  ${s.contracts && s.contracts.n ? `<p class="hint" style="margin:-4px 0 16px">按合同签订日期：${(s.contracts.by_month||[]).map(x=>`${esc(x.ym)} ¥${money(x.deal)}／${x.n} 份`).join(' · ')}</p>` : ''}
   <p class="hint" style="margin:-4px 0 16px">成交金额环比：${up(s.amt.deal, s.prev.deal)||'<span class="hint">上一周期没有成交，无法对比</span>'}
     ${s.yoy&&s.yoy.from?` · 同比（${s.yoy.from} ~ ${s.yoy.to}）：${up(s.amt.deal, s.yoy.deal)||'<span class="hint">去年同期没有成交</span>'}`:''}</p>
 
