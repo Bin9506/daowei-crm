@@ -3,7 +3,7 @@
 > 每个阶段结束后更新本文件；其他开发窗口接手前先读这里，避免重复开发。
 
 ## 当前阶段
-第三阶段：权限体系与九种工作台（进行中，`feat/v3-perms` 完成第一轮：人事角色 + 人事工作台）；第一、二阶段已完成
+第三阶段权限部分已完成（数据范围 + 字段权限），第四阶段客户列表完成常用筛选 / 自定义列，第五、六阶段的数据模型（设计中心、合同）已落地；分支 `feat/v3-perms`（集成了 feat/v4-customers-ui、feat/v5-design、feat/v6-contracts）
 
 ## 分支与协作
 - 开发分支：`fix/v2-phase1`（基于 `fix/v2-foundation@f0c6bc9`，独立 worktree `C:\Users\Robin\home\keflow-v2-phase1`）
@@ -22,6 +22,19 @@
 | 弹窗/抽屉 | ≤900px 弹窗改为贴底抽屉（上圆角 16、最高 88vh、上滑动画） | public/index.html |
 | 空/加载状态 | 新增 `loadingBox()`（旋转指示 + 主色），替换全部 12 处「加载中…」占位；空状态颜色走变量 | public/index.html、public/app.js |
 | 顶部导航 | 高度/内边距走变量；≥2200 搜索框加宽 | public/index.html |
+
+## 多 agent 并行轮（2026-12-17，主线 feat/v3-perms）
+| 模块 | 内容 | 来源 | 验证 |
+|---|---|---|---|
+| 数据范围 | 新权限「看团队数据」：本人 + 直属下属（员工档案上级）；客户列表/详情、项目列表/详情、售后列表、统计、导出同步生效 | 主线 | smoke_perms2 22 项 |
+| 字段权限 | 新权限「查看客户手机号 / 详细地址」：无权限时列表、详情、CSV 导出由后端打码；老角色默认保持可看（财务、人事除外） | 主线 | 同上 |
+| 客户列表 | 保存常用筛选（按账号存 localStorage，可应用/删除）；自定义显示列（9 列可隐藏，持久化，不删 DOM） | feat/v4-customers-ui | 子 agent 浏览器验证 + 合并后复查 |
+| 合同管理 | 017 迁移 + `/contracts` 列表/汇总/新建/编辑/删除，状态 draft→active→changed/done / cancelled（须填原因），编号 HT+yyyymm+序号，数据范围与审计 | feat/v6-contracts | smoke_contracts 32 项（经真实 index.js 路由） |
+| 设计中心数据 | 018 迁移（量房记录、设计任务、方案版本）+ `/measure-visits`、`/design-tasks`（接单/开始/提交/退回修改/确认/完成）、`/design-tasks/:id/versions` | feat/v5-design | smoke_design 36 项 |
+
+全套冒烟：17 个脚本 430 项全部通过；CI 已接入 smoke_perms2 / smoke_contracts / smoke_design。
+
+尚未做：合同与设计的页面（目前只有接口）、按合同签订日期统计成交（第七阶段口径）、数据范围的「部门」维度、字段权限扩展到金额。
 
 ## 第三阶段第一轮已完成（feat/v3-perms，2026-12-17）
 | 规划条目 | 处理 | 修改文件 |
