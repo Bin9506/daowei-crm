@@ -39,8 +39,8 @@ check("统计接口可用", ss === 200 && !!s, `${ss}`);
   check("整体转化：逐段口径字段存在", ["intent", "intentRate", "depRateIntent", "winRateDep", "quoteRateIntent"].every((k) => k in cv), Object.keys(cv).join(","));
   check("整体转化：意向 ≥ 定金 ≥ 成交", cv.intent >= cv.dep && cv.dep >= cv.win, `${cv.intent}/${cv.dep}/${cv.win}`);
   check("整体转化：意向率 = 意向 / 新增", cv.intentRate === exp(cv.intent, cv.n) && cv.intent === fn("意向客户") && cv.n === fn("新增客户"), `${cv.intentRate}% = ${cv.intent}/${cv.n}`);
-  check("整体转化：定金率 = 定金 / 意向", cv.depRateIntent === exp(cv.dep, cv.intent), `${cv.depRateIntent}% = ${cv.dep}/${cv.intent}`);
-  check("整体转化：成交率 = 成交 / 定金", cv.winRateDep === exp(cv.win, cv.dep), `${cv.winRateDep}% = ${cv.win}/${cv.dep}`);
+  check("整体转化：定金率 = 定金 / 新增", cv.depRate === exp(cv.dep, cv.n), `${cv.depRate}% = ${cv.dep}/${cv.n}`);
+  check("整体转化：成交率 = 成交 / 新增", cv.winRate === exp(cv.win, cv.n), `${cv.winRate}% = ${cv.win}/${cv.n}`);
 }
 
 const db = new DatabaseSync(DB, { readOnly: true });

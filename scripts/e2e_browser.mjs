@@ -418,7 +418,7 @@ async function main() {
     await ev(`go('stats')`);
     await waitFor(`document.querySelector('#chCard') && !document.querySelector('#chCard').innerText.includes('加载中')`, 15000, "渠道分析卡片");
     check("统计页渲染渠道分析（含费用/成本列）", (await txt("#chCard")).includes("渠道分析"));
-    check("统计页整体转化为逐段口径（意向/新增 · 定金/意向 · 成交/定金）", (await txt("#statBody")).includes("意向率") && (await txt("#statBody")).includes("逐段转化"));
+    check("统计页整体转化为 意向/定金/成交 各占新增", (await txt("#statBody")).includes("意向率") && (await txt("#statBody")).includes("各占新增客户"));
     await shot("06-stats-conv");
     await ev(`go('warn')`);
     await waitFor(`document.body.innerText.includes('我的任务') && document.body.innerText.includes('自动任务规则')`, 15000, "任务看板");
