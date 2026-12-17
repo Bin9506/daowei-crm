@@ -95,8 +95,8 @@ export async function issueRoutes(ctx) {
     const qs = url.searchParams;
     const viewAll = can(me, "issue.view_all");
     const where = ["1=1"], args = [];
-    const team = (can(me, "data.view_team") && Array.isArray(me.team_ids)) ? me.team_ids : [];
-    if (!viewAll) { where.push(`(i.assignee_id=? OR i.helper_id=? OR i.created_by=?${team.length ? ` OR i.project_id IN (SELECT id FROM projects WHERE owner_id IN (${team.map(() => "?").join(",")}) OR customer_id IN (SELECT id FROM customers WHERE owner_id IN (${team.map(() => "?").join(",")}))` : ""})`); args.push(me.id, me.id, me.id, ...team, ...team); }
+    const ids = (Array.isArray(me.scope_ids) && me.scope_ids.length) ? me.scope_ids : [me.id];
+    if (!viewAll) { const ph = ids.map(() => "?").join(","); where.push(`(i.assignee_id=? OR i.helper_id=? OR i.created_by=? OR i.project_id IN (SELECT id FROM projects WHERE owner_id IN (${ph}) OR customer_id IN (SELECT id FROM customers WHERE owner_id IN (${ph}))))`); args.push(me.id, me.id, me.id, ...ids, ...ids); }
     const scope = qs.get("scope") || "";
     if (scope === "mine") { where.push("(i.assignee_id=? OR i.helper_id=? OR i.created_by=?)"); args.push(me.id, me.id, me.id); }
     const status = qs.get("status") || "";
