@@ -87,8 +87,8 @@ export async function loadProject(env, me, id, can) {
     LEFT JOIN users cb ON cb.id=p.created_by
     WHERE p.id=?`).bind(id).first();
   if (!p) return null;
-  const team = (can(me, "data.view_team") && Array.isArray(me.team_ids)) ? me.team_ids : [];
-  let visible = can(me, "project.view_all") || can(me, "issue.view_all") || p.owner_id === me.id || p.assignee_id === me.id || p.cowner === me.id || p.created_by === me.id || team.includes(p.owner_id) || team.includes(p.cowner);
+  const ids = (Array.isArray(me.scope_ids) && me.scope_ids.length) ? me.scope_ids : [me.id];
+  let visible = can(me, "project.view_all") || can(me, "issue.view_all") || p.owner_id === me.id || p.assignee_id === me.id || p.cowner === me.id || p.created_by === me.id || ids.includes(p.owner_id) || ids.includes(p.cowner);
   if (!visible) {
     // 问题单的参与人（责任人 / 提报人）也能看所属项目（如后端处理到货/补件工单）
     const part = await env.DB.prepare("SELECT 1 FROM issues WHERE project_id=? AND (assignee_id=? OR created_by=?) LIMIT 1").bind(id, me.id, me.id).first();
@@ -134,8 +134,8 @@ export async function projectRoutes(ctx) {
     const kw = (url.searchParams.get("q") || "").trim();
     const wf = await workflow(env);
     const where = ["p.status='active'"], args = [];
-    const team = (can(me, "data.view_team") && Array.isArray(me.team_ids)) ? me.team_ids : [];
-    if (scope === "mine") { where.push(`(p.owner_id=? OR p.assignee_id=? OR p.created_by=? OR c.owner_id=?${team.length ? ` OR p.owner_id IN (${team.map(() => "?").join(",")}) OR c.owner_id IN (${team.map(() => "?").join(",")})` : ""})`); args.push(me.id, me.id, me.id, me.id, ...team, ...team); }
+    const ids = (Array.isArray(me.scope_ids) && me.scope_ids.length) ? me.scope_ids : [me.id];
+    if (scope === "mine") { const ph = ids.map(() => "?").join(","); where.push(`(p.owner_id IN (${ph}) OR p.assignee_id IN (${ph}) OR p.created_by IN (${ph}) OR c.owner_id IN (${ph}))`); args.push(...ids, ...ids, ...ids, ...ids); }
     else if (!can(me, "project.view_all")) return bad("当前角色不能查看全部交付项目", 403);
     if (stage) { where.push("p.stage=?"); args.push(stage); }
     if (owner) { where.push("p.owner_id=?"); args.push(owner); }
