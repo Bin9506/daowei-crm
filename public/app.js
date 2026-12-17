@@ -44,11 +44,15 @@ function go(t){ const ok=[...navTabs().map(x=>x[0]),'board']; if(!ok.includes(t)
 async function viewHome(v){
   let d = S.dash;
   if(!d) v.innerHTML=loadingBox();
-  try{ if(!d) d = await api('/dashboard'); }
+  try{ if(!d){ const md = await api('/me?dash=1'); d = md.dash || md; } }
   catch(e){
     d = await api('/customers').then(()=>({today:'',mine:0,goal:0,todoDue:[],overdue:[],staleQuote:[],receivable:[],trend:[],rank:[],stageDist:[],poolDist:[],flow:[],month:{},cash:{},installs:0}))
       .catch(()=>null);
     if(!d){ v.innerHTML = `<div class="err">工作台加载失败：${esc(e.message)}</div>`; return; }
+  }
+  // S.dash 可能来自 /dashboard 或 /customers 兜底（不含设计任务数据），补一次 /me?dash=1
+  if(d && !Array.isArray(d.myDesign) && !Array.isArray(d.myVisits) && !Array.isArray(d.myTasks)){
+    try{ const md = await api('/me?dash=1'); if(md && md.dash) d = Object.assign({}, d, md.dash); }catch(e){}
   }
   const today = d.today || '';
   const week = ['日','一','二','三','四','五','六'][new Date().getDay()];
@@ -235,7 +239,9 @@ async function viewHome(v){
   } else stopFeed();
   // 我的待办（异步补充，所有角色可见）
   if((S.template || S.me.role) === 'hr') renderHrHome(v);
-  renderWorkbench().then(html=>{ if(html && S.tab==='home'){ const wrap=document.createElement('div'); wrap.innerHTML=html; const kp=v.querySelector('.kpis'); if(kp&&kp.nextSibling) v.insertBefore(wrap,kp.nextSibling); else v.appendChild(wrap); } }).catch(()=>{});
+  const w = d;
+  const wbHtml = (typeof renderDesignWorkbench === 'function') ? renderDesignWorkbench(w) : '';
+  renderWorkbench(wbHtml).then(html=>{ if(html && S.tab==='home'){ const wrap=document.createElement('div'); wrap.innerHTML=html; const kp=v.querySelector('.kpis'); if(kp&&kp.nextSibling) v.insertBefore(wrap,kp.nextSibling); else v.appendChild(wrap); } }).catch(()=>{});
 }
 
 async function viewBoard(v){
@@ -2497,8 +2503,8 @@ async function renderHrHome(v){
     <div style="margin-top:14px"><button class="sm pri" onclick="go('admin')">人员管理</button></div></div>`;
   v.appendChild(wrap);
 }
-async function renderWorkbench(){
-  let w; try{ w=await api('/workbench'); }catch(e){ return ''; }
+async function renderWorkbench(designHtml){
+  let w; try{ w=await api('/workbench'); }catch(e){ return designHtml || ''; }
   const role = S.me.role || 'sales';
   const recipeKey = S.template || role;
   const rec = HOME_RECIPE[recipeKey] || HOME_RECIPE.sales;
@@ -2525,8 +2531,15 @@ async function renderWorkbench(){
     pending:     sec('待派单', C.bad, w.pending, issueFn),
     submitted:   sec(rec.submittedTitle||'我提交的', '#0d9488', w.submitted, issueFn),
   };
-  const blocks = (pool.helper||'') + (pool.handovers||'') + (pool.transfers||'') + (pool.refunds||'') + (pool.finance||'') + rec.order.map(k=>pool[k]).filter(Boolean).join('');
-  return blocks ? `<div class="card" style="margin-top:12px"><h3>我的待办 <span class="hint" style="font-weight:400">轮到你的活，办完自动消失</span></h3><div class="todo-grid">${blocks}</div></div>` : '';
+  /* 待办类与交付类分两张卡：设计工作台（含我的任务）插在「待办之后、交付项目之前」 */
+  const DELIVERY = ['proj','issue'];
+  const todoBlocks = rec.order.filter(k=>!DELIVERY.includes(k)).map(k=>pool[k]).filter(Boolean).join('');
+  const deliveryBlocks = rec.order.filter(k=>DELIVERY.includes(k)).map(k=>pool[k]).filter(Boolean).join('');
+  const dh = designHtml || '';
+  if(!todoBlocks && !dh && !deliveryBlocks) return '';
+  const todoCard = todoBlocks ? `<div class="card" style="margin-top:12px"><h3>我的待办 <span class="hint" style="font-weight:400">轮到你的活，办完自动消失</span></h3><div class="todo-grid">${todoBlocks}</div></div>` : '';
+  const deliveryCard = deliveryBlocks ? `<div class="card" style="margin-top:12px"><h3>交付项目 / 工单 <span class="hint" style="font-weight:400">${esc(rec.projTitle||'按岗位筛选')}</span></h3><div class="todo-grid">${deliveryBlocks}</div></div>` : '';
+  return todoCard + dh + deliveryCard;
 }
 
 /* ================= 人事档案 ================= */

@@ -1244,13 +1244,43 @@ async function api(req, env, url) {
       stageDist: rows(8), poolDist: rows(9), flow: rows(10), month: rows(11)[0] || {},
       cash: rows(12)[0] || {}, installs: (rows(13)[0] || {}).n || 0 };
     if (p === "/dashboard") return json(dash);
+
+    /* 工作台补充：我的设计任务 / 量房 / 任务中心（/me?dash=1 一次带回，首屏不多跑往返） */
+    async function workbenchMine(env, me, today) {
+      const od = (rows, done) => (rows || []).map(r => ({ ...r,
+        overdue: !!r.due_at && String(r.due_at).slice(0, 10) < today && !(done || []).includes(r.status) }));
+      const [d, v, t] = await env.DB.batch([
+        env.DB.prepare(`SELECT t.id,t.code,t.customer_id,t.project_id,t.designer_id,t.title,t.status,t.due_at,t.note,t.created_at,t.updated_at,
+            c.name customer_name,c.community,c.stage,u.name designer_name
+          FROM design_tasks t JOIN customers c ON c.id=t.customer_id LEFT JOIN users u ON u.id=t.designer_id
+          WHERE (t.designer_id=? OR t.created_by=?) AND c.deleted_at IS NULL
+          ORDER BY CASE t.status WHEN 'todo' THEN 0 WHEN 'accepted' THEN 1 WHEN 'in_progress' THEN 2 WHEN 'revision' THEN 3
+            WHEN 'confirm_pending' THEN 4 WHEN 'confirmed' THEN 5 ELSE 6 END,
+            CASE WHEN t.due_at IS NULL THEN 1 ELSE 0 END, t.due_at, t.id DESC LIMIT 100`).bind(me.id, me.id),
+        env.DB.prepare(`SELECT v.id,v.customer_id,v.project_id,v.visit_at,v.address,v.status,v.contact,v.note,v.done_at,v.created_at,
+            c.name customer_name,c.address customer_address,u.name measurer_name
+          FROM measure_visits v JOIN customers c ON c.id=v.customer_id LEFT JOIN users u ON u.id=v.measurer_id
+          WHERE (v.measurer_id=? OR v.created_by=?) AND c.deleted_at IS NULL
+          ORDER BY CASE WHEN v.status IN ('done','cancelled') THEN 1 ELSE 0 END, v.visit_at IS NULL, v.visit_at, v.id DESC LIMIT 100`).bind(me.id, me.id),
+        env.DB.prepare(`SELECT t.id,t.code,t.type,t.customer_id,t.project_id,t.title,t.status,t.priority,t.due_at,t.created_at,
+            c.name customer_name,u.name owner_name
+          FROM tasks t LEFT JOIN customers c ON c.id=t.customer_id LEFT JOIN users u ON u.id=t.owner_id
+          WHERE (t.owner_id=? OR EXISTS (SELECT 1 FROM json_each(t.collaborators) j WHERE j.value=?))
+            AND t.status NOT IN ('done','cancelled')
+          ORDER BY CASE WHEN t.due_at IS NULL THEN 1 ELSE 0 END, t.due_at,
+            CASE t.priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, t.id DESC LIMIT 100`).bind(me.id, me.id),
+      ]);
+      return [od(d.results, ["confirmed", "done"]), od(v.results, ["done", "cancelled"]), od(t.results)];
+    }
     /* /me?dash=1：把工作台数据一起带回，首屏只花一次往返 */
     const roles = await loadRoles(env);
     const names = Object.fromEntries(Object.values(roles).map(r => [r.key, r.name]));
-    const [channels, brand] = await Promise.all([loadChannels(env), brandOf(env)]);
+    const [channels, brand, wb] = await Promise.all([loadChannels(env), brandOf(env), workbenchMine(env, me, today)]);
+    const myDesign = wb[0], myVisits = wb[1], myTasks = wb[2];
+    Object.assign(dash, { myDesign, myVisits, myTasks });
     return json({ user: { ...me }, stages: STAGES, channels, brand, pools: POOLS, roles: names,
       roles_meta: Object.values(roles).filter(r => r.key !== "admin").map(r => ({ ...r, nperm: permCount(r), locked: PERM_LOCKED.includes(r.key), builtin: BUILTIN_ROLES.includes(r.key) })),
-      perm_def: PERM_DEF, my_perms: me.perms, my_rank: (me.rank != null ? me.rank : rankOf(roles, me.role)), my_template: (roles[me.role] && roles[me.role].template) || null, builtin: BUILTIN_ROLES, dash });
+      perm_def: PERM_DEF, my_perms: me.perms, my_rank: (me.rank != null ? me.rank : rankOf(roles, me.role)), my_template: (roles[me.role] && roles[me.role].template) || null, builtin: BUILTIN_ROLES, dash, myDesign, myVisits, myTasks });
   }
 
   /* 系统设置：销售目标 / 公海规则 */
