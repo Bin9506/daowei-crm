@@ -41,6 +41,10 @@ check("统计接口可用", ss === 200 && !!s, `${ss}`);
   check("整体转化：意向率 = 意向 / 新增", cv.intentRate === exp(cv.intent, cv.n) && cv.intent === fn("意向客户") && cv.n === fn("新增客户"), `${cv.intentRate}% = ${cv.intent}/${cv.n}`);
   check("整体转化：定金率 = 定金 / 新增", cv.depRate === exp(cv.dep, cv.n), `${cv.depRate}% = ${cv.dep}/${cv.n}`);
   check("整体转化：成交率 = 成交 / 新增", cv.winRate === exp(cv.win, cv.n), `${cv.winRate}% = ${cv.win}/${cv.n}`);
+  const fbo = s.funnelByOwner || [];
+  check("九段漏斗按负责人：有数据、名称与九段齐全", fbo.length > 0 && fbo.every((o) => o.name && Array.isArray(o.funnel) && o.funnel.length === (s.stages || []).length), `${fbo.length} 人`);
+  check("九段漏斗按负责人：各负责人客户数之和 = 团队新增", fbo.reduce((a, o) => a + o.funnel[0].n, 0) === fn("新增客户"), `${fbo.map((o) => o.funnel[0].n).join("+")} vs ${fn("新增客户")}`);
+  check("九段漏斗按负责人：每人漏斗逐段不增", fbo.every((o) => o.funnel.every((x, i, arr) => i === 0 || arr[i - 1].n >= x.n)));
 }
 
 const db = new DatabaseSync(DB, { readOnly: true });
