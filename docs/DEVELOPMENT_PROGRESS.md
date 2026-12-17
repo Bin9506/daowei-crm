@@ -3,7 +3,7 @@
 > 每个阶段结束后更新本文件；其他开发窗口接手前先读这里，避免重复开发。
 
 ## 当前阶段
-第三阶段权限部分已完成（数据范围 + 字段权限），第四阶段客户列表完成常用筛选 / 自定义列，第五、六阶段的数据模型（设计中心、合同）已落地；分支 `feat/v3-perms`（集成了 feat/v4-customers-ui、feat/v5-design、feat/v6-contracts）
+第三阶段权限（团队/部门/指定人员范围、手机号/地址/金额字段权限）、第四阶段客户详情（时间轴、报价多版本、合同、设计）、第五阶段设计中心、第六阶段工厂订单与安装排期、第七阶段财务三张报表、任务中心与自动任务均已落地在分支 `feat/v3-perms`；26 个冒烟脚本 875 项 + 浏览器 e2e 48 项全部通过。线上仍为 main@9b20202，尚未发布本轮内容。
 
 ## 分支与协作
 - 开发分支：`fix/v2-phase1`（基于 `fix/v2-foundation@f0c6bc9`，独立 worktree `C:\Users\Robin\home\keflow-v2-phase1`）
@@ -22,6 +22,25 @@
 | 弹窗/抽屉 | ≤900px 弹窗改为贴底抽屉（上圆角 16、最高 88vh、上滑动画） | public/index.html |
 | 空/加载状态 | 新增 `loadingBox()`（旋转指示 + 主色），替换全部 12 处「加载中…」占位；空状态颜色走变量 | public/index.html、public/app.js |
 | 顶部导航 | 高度/内边距走变量；≥2200 搜索框加宽 | public/index.html |
+
+## 第三个多 agent 并行轮（2026-12-17，主线 feat/v3-perms，4 个子 agent）
+| 模块 | 内容 | 来源 | 验证 |
+|---|---|---|---|
+| 报价单多版本 | 021 迁移（quote_sheets / quote_sheet_items）、`/quote-sheets` 列表 / 新建 / 复制为新版本 / 确认锁定 / 版本对比 / CSV 导出 / 草稿修改与删除；客户详情「报价」页签新增报价单卡片（新建、编辑、复制、对比、确认、CSV） | feat/v5-quotes + 主线前端 | smoke_quote_sheets 33 项、e2e 4 项 |
+| 工厂订单 | 020 迁移、`/production/orders`（下单、pending→ordered→producing→shipped→partial→arrived、分批到货）、`/production/parts` 缺件 / 补件（下单 / 到货 / 安装 / 取消）、`/production/summary`；订单详情新增「工厂订单」页签 | feat/v6-production | smoke_production 60 项 |
+| 全流程时间轴 | `/customers/:id/timeline`（阶段 / 跟进 / 报价 / 收款 / 合同 / 量房 / 设计 / 交付 / 验收 / 售后 / 转交）+ 客户详情「时间轴」页签 | feat/v4-timeline | smoke_timeline 22 项 |
+| 财务页面 | 财务页新增应收账款 / 收款对账 / 退款报表三个页签 | feat/v7-fin-ui | 子 agent 浏览器 18 项 |
+| 渠道管理 | 022 迁移（channels / channel_costs）、渠道 CRUD、月度费用、渠道分析（获客 / 有效 / 量房 / 报价 / 定金 / 成交 / 费用 / 获客成本 / ROI，无费用不计算）；统计页新增渠道分析卡 | feat/v9-channels | smoke_channels 46 项 |
+| 安装排期 | `/schedule` 日 / 周 / 月视图与按日聚合、`/schedule/conflicts` 同师傅同日冲突 + 超期未进场；订单交付页新增「安装排期」视图 | feat/v9-schedule | smoke_schedule 30 项 |
+| 任务中心 | 023 迁移（tasks / task_logs / task_rules，预置 12 条规则）、`/tasks` 看板与流转（接单 / 开始 / 完成 / 创建人确认 / 转交 + 站内消息）、`/task-rules`；`spawnAutoTasks` 按 event_key 幂等生成；待办页新增「我的任务」看板与规则表 | feat/v9-tasks | smoke_tasks 90 项 |
+| 自动任务钩子 | 客户分配→首次跟进、定金→方案深化、预约 / 完成量房、方案完成→邀约、合同生效→审核下单、工厂下单→生产跟踪、到货→安排安装、补件到货→重新安装、进场→客户验收、验收→检查尾款 | 主线 | smoke_tasks 钩子 6 项 |
+| 指定人员范围 | 024 迁移（users.scope_user_ids）；共用 `src/scope.js`；客户 / 统计 / 合同 / 报价 / 设计 / 生产 / 财务统一使用；人事账号弹窗可选「指定人员」并多选 | feat/v9-scope | smoke_scope_users 64 项 |
+| 金额权限扩展 | `cust.see_amount` 覆盖报价单（列表 / 详情 / 对比 / CSV）、财务总览 / 流水 / 应收 / 对账 / 退款、`/stats` | feat/v9-scope | 同上 |
+| 缓存 | 新增脚本带 `?v=1`，app.js 升到 `?v=44` | 主线 | — |
+
+全套 26 个冒烟脚本 875 项 + 浏览器 e2e 48 项（含报价单、渠道分析、任务看板、安装排期渲染）全部通过；CI 已接入新脚本。
+
+尚未做：工作台 `/dashboard`、`/me?dash=1` 的金额字段按 `cust.see_amount` 遮蔽；渠道销售工作台；报价 Excel / PDF 导出（现为 CSV）；任务消息点击跳转；安装排期与项目详情「安装安排」录入的合并 UI；合同「变更」操作；迁移 022 / 023 / 024 在已跑过 024 的测试库上需按序补跑。
 
 ## 第二个多 agent 并行轮（2026-12-17，主线 feat/v3-perms）
 | 模块 | 内容 | 来源 | 验证 |
