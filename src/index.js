@@ -49,6 +49,9 @@ import { transferRoutes } from "./transfers.js";
 import { financeRoutes } from "./finance.js";
 import { contractRoutes } from "./contracts.js";
 import { designRoutes } from "./design.js";
+import { quoteSheetRoutes } from "./quote_sheets.js";
+import { productionRoutes } from "./production.js";
+import { timelineRoutes } from "./timeline.js";
 const nowCN = () => new Date(Date.now() + 8 * 3600e3).toISOString().replace("Z", "+08:00").slice(0, 19) + "+08:00";
 const dayCN = (d = 0) => new Date(Date.now() + 8 * 3600e3 - d * 86400e3).toISOString().slice(0, 10);
 const json = (o, status = 200, headers = {}) => {
@@ -574,6 +577,13 @@ async function api(req, env, url) {
   if (ctr) return ctr;
   const dsn = await designRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, all: (sql, ...a) => all(env, sql, ...a), one: (sql, ...a) => one(env, sql, ...a), run: (sql, ...a) => run(env, sql, ...a) });
   if (dsn) return dsn;
+  // 报价多版本 / 工厂订单与生产跟踪 / 客户全流程时间轴：ctx 与合同模块同形
+  const qs = await quoteSheetRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, all: (sql, ...a) => all(env, sql, ...a), one: (sql, ...a) => one(env, sql, ...a), run: (sql, ...a) => run(env, sql, ...a) });
+  if (qs) return qs;
+  const prd = await productionRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, all: (sql, ...a) => all(env, sql, ...a), one: (sql, ...a) => one(env, sql, ...a), run: (sql, ...a) => run(env, sql, ...a) });
+  if (prd) return prd;
+  const tln = await timelineRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, all: (sql, ...a) => all(env, sql, ...a), one: (sql, ...a) => one(env, sql, ...a), run: (sql, ...a) => run(env, sql, ...a) });
+  if (tln) return tln;
 
   if (p === "/logout" && m === "POST") {
     await run(env, "DELETE FROM sessions WHERE token=?", cookie(req, "sid"));

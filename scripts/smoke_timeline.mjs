@@ -1,6 +1,4 @@
-// 客户全流程时间轴冒烟测试：临时目录 seed → 起「已接入时间轴路由」的隔离实例 → 逐项校验。
-// 说明：按任务约定不修改 src/index.js，本脚本把 src 复制到临时目录并注入两行路由挂载，
-// 与主开发最终接入方式一致；仓库内文件不改。
+// 客户全流程时间轴冒烟测试：临时目录 seed → 起真实 server.js → 走 HTTP 逐项校验。
 // 用法：node scripts/smoke_timeline.mjs
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -13,9 +11,7 @@ const PORT = 18845;
 const B = `http://127.0.0.1:${PORT}`;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "keflow-timeline-"));
 const DATA_DIR = path.join(tmp, "data");
-const APP = path.join(tmp, "app");
 fs.mkdirSync(DATA_DIR);
-fs.mkdirSync(APP);
 
 let fails = 0, passes = 0;
 const check = (name, cond, detail = "") => {
@@ -33,69 +29,16 @@ const acc = fs.readFileSync(path.join(DATA_DIR, "初始账号.txt"), "utf8");
 const pw = (u) => acc.split("\n").find((l) => l.startsWith(u + "\t"))?.split("\t")[1];
 if (!pw("laoban") || !pw("wangwu")) { console.error("初始账号.txt 缺少 laoban / wangwu"); process.exit(1); }
 
-// 2. 复制 src 到临时目录，注入时间轴路由（等价于主开发在 src/index.js 里做的接入）
-fs.cpSync(path.join(ROOT, "src"), path.join(APP, "src"), { recursive: true });
-let idx = fs.readFileSync(path.join(APP, "src/index.js"), "utf8");
-const impAnchor = 'import { designRoutes } from "./design.js";';
-if (!idx.includes(impAnchor)) throw new Error("src/index.js 缺少 designRoutes import 锚点");
-idx = idx.replace(impAnchor, impAnchor + '\nimport { timelineRoutes } from "./timeline.js";');
-const mountAnchor = "  if (dsn) return dsn;";
-if (!idx.includes(mountAnchor)) throw new Error("src/index.js 缺少 designRoutes 挂载锚点");
-idx = idx.replace(mountAnchor, mountAnchor + '\n  const tml = await timelineRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN });\n  if (tml) return tml;');
-fs.writeFileSync(path.join(APP, "src/index.js"), idx);
-fs.writeFileSync(path.join(APP, "package.json"), JSON.stringify({ type: "module" }));
-
-// 3. 隔离测试服务：直接加载打补丁后的 worker，只提供 /api
-const SERVER_SRC = `
-import http from "node:http";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
-const worker = (await import("./src/index.js")).default;
-const { D1Database } = await import(pathToFileURL(path.join(process.env.KV_ROOT, "adapter/db.js")).href);
-const db = new D1Database(path.join(process.env.DATA_DIR, "crm.db"));
-const env = { DB: db, APP_NAME: "keflow", ASSETS: { fetch: async () => new Response("not found", { status: 404 }) } };
-const server = http.createServer(async (req, res) => {
-  try {
-    const headers = new Headers();
-    for (const [k, v] of Object.entries(req.headers)) {
-      if (v == null) continue;
-      if (Array.isArray(v)) v.forEach((x) => headers.append(k, x)); else headers.set(k, v);
-    }
-    let body;
-    if (req.method !== "GET" && req.method !== "HEAD") {
-      const chunks = [];
-      for await (const c of req) chunks.push(c);
-      body = Buffer.concat(chunks);
-    }
-    const request = new Request("http://" + (req.headers.host || "localhost") + req.url, { method: req.method, headers, body });
-    const response = await worker.fetch(request, env, { waitUntil() {} });
-    const h = {};
-    response.headers.forEach((v, k) => { h[k] = v; });
-    const sc = response.headers.getSetCookie ? response.headers.getSetCookie() : [];
-    if (sc.length) h["set-cookie"] = sc;
-    res.writeHead(response.status, h);
-    res.end(Buffer.from(await response.arrayBuffer()));
-  } catch (e) {
-    res.writeHead(500, { "content-type": "application/json; charset=utf-8" });
-    res.end(JSON.stringify({ error: "服务器错误: " + (e.message || e) }));
-  }
-});
-server.listen(Number(process.env.PORT), "127.0.0.1", () => console.log("timeline test server ready"));
-`;
-fs.writeFileSync(path.join(APP, "test-server.mjs"), SERVER_SRC);
-const srv = spawn(process.execPath, [path.join(APP, "test-server.mjs")], {
-  cwd: APP, env: { ...process.env, PORT: String(PORT), DATA_DIR, KV_ROOT: ROOT }, stdio: ["ignore", "pipe", "pipe"],
-});
-let log = "";
-srv.stdout.on("data", (d) => { log += d; });
-srv.stderr.on("data", (d) => { log += d; });
-
+// 2. 启动服务（时间轴路由已接入 src/index.js），等 /api/health
+const BACKUP_DIR = path.join(tmp, "backup");
+const srv = spawn(process.execPath, ["server.js"], { cwd: ROOT, env: { ...process.env, DATA_DIR, BACKUP_DIR, PORT: String(PORT), INIT_MODE: "seed" }, stdio: ["ignore", "pipe", "pipe"] });
+srv.stdout.on("data", () => {}); srv.stderr.on("data", (d) => process.stderr.write(d));
 let healthy = false;
-for (let i = 0; i < 80 && !healthy; i++) {
-  await new Promise((r) => setTimeout(r, 150));
+for (let i = 0; i < 60 && !healthy; i++) {
+  await new Promise((r) => setTimeout(r, 500));
   try { healthy = (await fetch(B + "/api/health")).ok; } catch {}
 }
-if (!healthy) { srv.kill(); console.error("服务未能就绪：\n" + log.slice(-1200)); process.exit(1); }
+if (!healthy) { srv.kill(); console.error("服务未能就绪"); process.exit(1); }
 
 let cookie = "";
 const call = async (mth, p, body, headers = {}) => {

@@ -2110,7 +2110,7 @@ async function projTab(t){
     </div>
     <div class="steps">${st.map((s,i)=>`<div class="st ${i<ci?'done':i===ci?'cur':''}"><i>${i<ci?'✓':i+1}</i>${esc(s.name)}</div>`).join('')}</div>
     <p class="hint" style="margin:6px 0 0;line-height:1.7">负责人 ${esc(p.owner_name||'—')}${p.owner_emp_status==='resigned'?'（已离职）':p.owner_emp_status==='leave'?'（已停用）':''} · 下一步 ${esc(p.next_step||'—')}${p.assignee_name?' · '+esc(p.assignee_name)+(p.assignee_status==='resigned'?'（已离职）':p.assignee_status==='leave'?'（已停用）':''):''}${p.due_date?' · 约定交付 '+esc(p.due_date):''}</p>
-    <div class="ctabs">${[['info','订单概况'],['log','进度记录',d.nodes.length],['draw','图纸与附件',d.attachments.length],['issue','问题单',d.issues.length],['accept','验收与结案',d.acceptances?d.acceptances.length:0],['hand','交接',d.handovers?d.handovers.length:0],['pay','收款',(d.payments||[]).length]].map(([k,n,c])=>`<button class="${t===k?'on':''}" onclick="projTab('${k}')">${n}${c?`<i>${c}</i>`:''}</button>`).join('')}</div>
+    <div class="ctabs">${[['info','订单概况'],['log','进度记录',d.nodes.length],['draw','图纸与附件',d.attachments.length],['issue','问题单',d.issues.length],['accept','验收与结案',d.acceptances?d.acceptances.length:0],['hand','交接',d.handovers?d.handovers.length:0],['pay','收款',(d.payments||[]).length],['prod','工厂订单']].map(([k,n,c])=>`<button class="${t===k?'on':''}" onclick="projTab('${k}')">${n}${c?`<i>${c}</i>`:''}</button>`).join('')}</div>
   </div>`;
   let body = '';
   if (t === 'info') {
@@ -2192,6 +2192,8 @@ async function projTab(t){
       <p class="hint" style="margin:10px 0 0">仅统计已归属本订单的收款；历史未归属收款由财务在「财务」页归属后计入。</p>
       ${(d.payments || []).length ? (d.payments || []).map(x => `<div class="tl-item"><div class="th"><b>¥${money(x.amount)}</b><span>${esc(String(x.pay_date || '').slice(0,10))} · ${esc(x.method || '')} · ${esc(x.kind || '')}</span></div>${x.note ? '<p class="tc">' + esc(x.note) + '</p>' : ''}</div>`).join('') : emptyBox('本订单暂无收款')}
     </div>`;
+  } else if (t === 'prod') {
+    body = (typeof renderProductionSection === 'function') ? renderProductionSection(p) : '<div class="card"><h3>工厂订单</h3><p class="hint">生产模块未加载</p></div>';
   } else if (t === 'accept') {
     const acs = d.acceptances || [];
     const canAcc = (hasPerm('project.edit') || hasPerm('project.close')) && active;
