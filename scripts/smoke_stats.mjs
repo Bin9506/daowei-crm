@@ -104,6 +104,19 @@ check("员工业绩行带 deleted 标记", (s.people || []).length > 0 && (s.peo
   check("合同口径随统计区间过滤（6 月合同不在下半年区间）", s4 === 200 && (j4?.contracts?.n || 0) === 0, `${s4} n=${j4?.contracts?.n}`);
 }
 
+// ⑧ 设计 / 交付 / 售后分析字段与渠道合同成交
+{
+  const [s5, j5] = await call("GET", "/api/stats?range=all");
+  const okShape = s5 === 200 && Array.isArray(j5?.design?.by_status) && Array.isArray(j5?.delivery?.install_month) && Array.isArray(j5?.delivery?.by_stage) && typeof j5?.delivery?.overdue === "number" && Array.isArray(j5?.issues?.by_type) && typeof j5?.issues?.open === "number";
+  check("统计返回设计 / 交付 / 售后分析结构", okShape, JSON.stringify({ d: Object.keys(j5?.design || {}), dl: Object.keys(j5?.delivery || {}), i: Object.keys(j5?.issues || {}) }));
+  const installTruth = q("SELECT COUNT(*) n FROM project_nodes WHERE kind='install'")[0].n;
+  const installApi = (j5?.delivery?.install_month || []).reduce((a, x) => a + (x.n || 0), 0);
+  check("交付分析的安装次数合计 = 安装节点数", installApi === installTruth, `接口 ${installApi} / 明细 ${installTruth}`);
+  const issOpenTruth = q("SELECT COUNT(*) n FROM issues WHERE status<>'closed'")[0].n;
+  check("售后分析的未关闭数与明细一致", (j5?.issues?.open || 0) === issOpenTruth, `接口 ${j5?.issues?.open} / 明细 ${issOpenTruth}`);
+  check("渠道行带按合同成交字段", (j5?.chans || []).every(c => typeof c.dealContract === "number"), JSON.stringify((j5?.chans || []).slice(0, 2).map(c => [c.ch, c.dealContract])));
+}
+
 db.close();
 srv.kill("SIGKILL"); await new Promise((r) => setTimeout(r, 800));
 console.log(fails ? `\n失败 ${fails} 项` : `\n全部通过 ${passes} 项`);

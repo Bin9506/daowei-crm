@@ -993,6 +993,32 @@ async function api(req, env, url) {
       all(env, `SELECT sales_id, COUNT(*) n, COALESCE(SUM(amount),0) deal FROM contracts WHERE ${cSql} GROUP BY sales_id`, ...cA).catch(() => []),
     ]);
     const contractBySales = {}; for (const r of contractSales) contractBySales[r.sales_id == null ? "null" : String(r.sales_id)] = r;
+    // 设计 / 交付 / 售后分析（规划 14.6–14.8）：能从现有数据算的先出，按区间与负责人范围过滤
+    const today = dayCN(0);
+    const rng = (col) => { const w = [], a = []; if (from) { w.push(`${col}>=?`); a.push(from); } if (to) { w.push(`${col}<=?`); a.push(to + "T23:59:59+08:00"); } return { w: w.length ? " AND " + w.join(" AND ") : "", a }; };
+    const scCust = sc.sql ? sc.sql.replace("owner_id", "c.owner_id") : "";           // customers 别名 c
+    const scProj = sc.sql ? sc.sql.replace("owner_id", "p.owner_id") : "";           // projects 别名 p
+    const rTask = rng("t.created_at"), rNode = rng("n.created_at"), rAcc = rng("a.created_at"), rIss = rng("i.created_at");
+    const [taskByStatus, taskOverdue, taskAvgDays, visitsDone, installMonth, projByStage, projOverdue, acceptMonth, issByStatus, issByType, issAvgDays, chanContract] = await Promise.all([
+      all(env, `SELECT t.status, COUNT(*) n FROM design_tasks t JOIN customers c ON c.id=t.customer_id WHERE 1=1${scCust}${rTask.w.replace(/t\.created_at/g, "t.created_at")} GROUP BY t.status`, ...sc.args, ...rTask.a).catch(() => []),
+      all(env, `SELECT COUNT(*) n FROM design_tasks t JOIN customers c ON c.id=t.customer_id WHERE t.status<>'done' AND t.due_at<?${scCust}`, today, ...sc.args).catch(() => []),
+      all(env, `SELECT AVG(julianday(t.finished_at)-julianday(t.created_at)) d FROM design_tasks t JOIN customers c ON c.id=t.customer_id WHERE t.finished_at IS NOT NULL${scCust}`, ...sc.args).catch(() => []),
+      all(env, `SELECT COUNT(*) n FROM measure_visits v JOIN customers c ON c.id=v.customer_id WHERE v.status='done'${scCust}${rNode.w.replace(/n\.created_at/g, "v.done_at")}`, ...sc.args, ...rNode.a).catch(() => []),
+      all(env, `SELECT substr(n.created_at,1,7) ym, COUNT(*) n FROM project_nodes n JOIN projects p ON p.id=n.project_id WHERE n.kind='install'${scProj}${rNode.w}`, ...sc.args, ...rNode.a).catch(() => []),
+      all(env, `SELECT p.stage, COUNT(*) n FROM projects p WHERE p.status='active'${scProj}`, ...sc.args).catch(() => []),
+      all(env, `SELECT COUNT(*) n FROM projects p WHERE p.status='active' AND p.stage_due_at<?${scProj}`, today, ...sc.args).catch(() => []),
+      all(env, `SELECT substr(a.created_at,1,7) ym, COUNT(*) n FROM acceptances a JOIN projects p ON p.id=a.project_id WHERE 1=1${scProj}${rAcc.w}`, ...sc.args, ...rAcc.a).catch(() => []),
+      all(env, `SELECT i.status, COUNT(*) n FROM issues i JOIN projects p ON p.id=i.project_id WHERE 1=1${scProj}${rIss.w}`, ...sc.args, ...rIss.a).catch(() => []),
+      all(env, `SELECT i.type, COUNT(*) n FROM issues i JOIN projects p ON p.id=i.project_id WHERE 1=1${scProj}${rIss.w} GROUP BY i.type ORDER BY n DESC LIMIT 6`, ...sc.args, ...rIss.a).catch(() => []),
+      all(env, `SELECT AVG(julianday(i.closed_at)-julianday(i.created_at)) d FROM issues i JOIN projects p ON p.id=i.project_id WHERE i.closed_at IS NOT NULL${scProj}`, ...sc.args).catch(() => []),
+      all(env, `SELECT COALESCE(NULLIF(c.channel,''),'未填') ch, COUNT(*) n, COALESCE(SUM(k.amount),0) deal FROM contracts k JOIN customers c ON c.id=k.customer_id WHERE ${cSql}${scCust} GROUP BY ch`, ...cA, ...sc.args).catch(() => []),
+    ]);
+    const chanContractMap = {}; for (const r of chanContract) chanContractMap[r.ch] = r;
+    for (const r of chans) r.dealContract = chanContractMap[r.ch]?.deal || 0;   // 渠道成交（按合同签订日期）
+    const design = { by_status: taskByStatus, overdue: taskOverdue[0]?.n || 0, avg_days: taskAvgDays[0]?.d == null ? null : Math.round(taskAvgDays[0].d * 10) / 10, visits_done: visitsDone[0]?.n || 0 };
+    const delivery = { install_month: installMonth, by_stage: projByStage, overdue: projOverdue[0]?.n || 0, accept_month: acceptMonth };
+    const issOpen = (issByStatus || []).filter(r => r.status !== "closed").reduce((a, r) => a + (r.n || 0), 0);
+    const issues = { by_status: issByStatus, open: issOpen, by_type: issByType, avg_days: issAvgDays[0]?.d == null ? null : Math.round(issAvgDays[0].d * 10) / 10 };
     const moneyByOwner = {};
     for (const r of await all(env, `SELECT COALESCE(owner_id,-1) oid, COALESCE(SUM(deal_amount),0) deal,
         COALESCE(SUM(paid_amount),0) paid,
@@ -1025,6 +1051,7 @@ async function api(req, env, url) {
       winRate: pct(totWin, totN), winRateValid: pct(totWin, totN - (pools.find(x => x.pool === "无效") || { n: 0 }).n) };
     return json({ range: { from, to, label: range ? range.label : (from || to ? "自定义" : "全部") }, funnel, pools, amt,
       contracts: { deal: contractDeal?.deal || 0, n: contractDeal?.n || 0, by_month: contractMonth || [] },
+      design, delivery, issues,
       byOwner: R("byOwner"), cohort: R("cohort"), warn: warn || {}, chans, people, trend: R("trend"), conv,
       prev: { deal: prevAmt.deal || 0, n: prevAmt.n || 0, win: prevAmt.win || 0 },
       yoy: { deal: yoyAmt.deal || 0, n: yoyAmt.n || 0, win: yoyAmt.win || 0, from: yr ? yr.from : "", to: yr ? yr.to : "" },

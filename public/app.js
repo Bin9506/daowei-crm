@@ -526,9 +526,21 @@ async function viewStats(v){
   const maxDeal = Math.max(1, ...people.map(p=>p.deal||0));
   const hasDeal = people.some(p => (p.deal||0) > 0);   // 全部成交金额为零时不渲染排名（避免出现 ¥0 的虚假排行）
 
+  /* 设计 / 交付 / 售后分析：横向条 + 一行汇总（数据来自 /stats 的 design / delivery / issues） */
+  const D = s.design || {}, DL = s.delivery || {}, IS = s.issues || {};
+  const ST = { todo:'待接单', accepted:'已接单', in_progress:'进行中', revision:'修改中', confirm_pending:'待确认', confirmed:'已确认', done:'已完成', open:'处理中', pending:'待派单', review:'待复核', closed:'已关闭' };
+  const bars = (rows, color, nameOf) => { const mx = Math.max(1, ...(rows||[]).map(r => r.n)); return (rows||[]).length ? rows.map(r => `<div class="frow"><span class="fl"><i style="background:${color}"></i>${esc(nameOf(r))}</span>
+      <div class="fbar"><div style="width:${Math.round((r.n||0)/mx*100)}%;background:${color}"></div></div><span class="fn">${r.n||0}</span></div>`).join('') : '<p class="hint">区间内暂无数据</p>'; };
+  const sumN = a => (a||[]).reduce((x, r) => x + (r.n||0), 0);
+  const designHtml = bars(D.by_status, C.violet, r => ST[r.status]||r.status)
+    + `<p class="hint" style="margin:10px 0 0">超期任务 <b style="color:${D.overdue?C.bad:'var(--mut)'}">${D.overdue||0}</b> · 平均出图周期 ${D.avg_days==null?'—':D.avg_days+' 天'} · 区间内完成量房 ${D.visits_done||0} 次</p>`;
+  const deliveryHtml = bars(DL.by_stage, C.pri, r => r.stage)
+    + `<p class="hint" style="margin:10px 0 0">逾期项目 <b style="color:${DL.overdue?C.bad:'var(--mut)'}">${DL.overdue||0}</b> · 区间内安装 ${sumN(DL.install_month)} 次 · 验收 ${sumN(DL.accept_month)} 次</p>`;
+  const issueHtml = bars(IS.by_type, C.warn, r => r.type)
+    + `<p class="hint" style="margin:10px 0 0">未关闭 <b>${IS.open||0}</b> · 平均处理 ${IS.avg_days==null?'—':IS.avg_days+' 天'}</p>`;
   $('#statBody').innerHTML = `
   <div class="rangebar" style="margin:0 0 12px">统计区间：<b>${esc(s.range.label)}</b>${s.range.from?` <span class="hint">${s.range.from} ~ ${s.range.to}</span>`:' <span class="hint">不限时间</span>'}
-    <span class="hint">· 口径：按客户录入日期统计；成交＝当前阶段为成交及之后</span>
+    <span class="hint">· 口径：客户类指标按录入日期；有生效合同时另给「按合同签订日期」的成交</span>
     <span class="hint">· 上一周期成交 ¥${money(s.prev.deal)}／${s.prev.n} 户 · 去年同期 ¥${money(s.yoy.deal)}／${s.yoy.n} 户</span></div>
 
   <div class="kpis">
@@ -576,6 +588,12 @@ async function viewStats(v){
       <td data-l="进场">${p.deliv||0} 次</td></tr>`).join('')}
   </tbody></table>
   <p class="hint" style="margin:10px 0 0">成交率＝成交 / 录入（含无效客户）；净成交率＝成交 / 剔除无效后的客户数，更能看出业务员真实水平。</p>`:emptyBox('这个时间段内还没有个人数据')}</div>
+
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin:0 0 16px">
+    <div class="card" style="margin:0"><h3>设计分析 <span class="hint" style="font-weight:400">任务状态 · 超期 · 出图周期</span></h3>${designHtml}</div>
+    <div class="card" style="margin:0"><h3>交付分析 <span class="hint" style="font-weight:400">进行中项目 · 逾期 · 安装 / 验收</span></h3>${deliveryHtml}</div>
+    <div class="card" style="margin:0"><h3>售后分析 <span class="hint" style="font-weight:400">未关闭 · 原因分布 · 处理时长</span></h3>${issueHtml}</div>
+  </div>
 
   <div class="two">
     <div class="card"><h3>成交额排行 <span class="hint" style="font-weight:400">谁撑起了这个月的业绩</span></h3>
