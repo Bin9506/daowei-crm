@@ -418,12 +418,11 @@ async function viewList(v){
   ${rows.map(c=>{const od=c.next_follow_at&&dt(c.next_follow_at)<new Date().toISOString().slice(0,10);
     return `<tr onclick="openCust(${c.id})" style="--sc:${stageHex(c.stage)};cursor:pointer">
     <td class="t" data-l="客户"><b>${esc(c.name)}</b>
-      <span class="tag ${stageCls(c.stage)} onlym">${esc(c.stage)}</span>
       <span class="sub">${esc(c.phone||'')}${c.address?' · '+esc(c.address):''}</span>
       <span class="sub">${[esc(c.owner_name||'未分配'), moneyOr(c.quote_amount), '跟进 '+(dt(c.last_follow_at)||'—')].filter(Boolean).join(' · ')}</span></td>
     <td class="hm" data-l="小区/户型">${esc(c.community||'—')}${c.house_type?' · '+esc(c.house_type):''}${c.area?' · '+esc(c.area)+'㎡':''}</td>
     <td class="hm" data-l="渠道"><span class="chan">${esc(c.channel||'—')}</span></td>
-    <td class="hm" data-l="阶段"><span class="tag ${stageCls(c.stage)}">${esc(c.stage)}</span></td>
+    <td data-l="阶段"><span class="tag ${stageCls(c.stage)}">${esc(c.stage)}</span></td>
     <td class="hm" data-l="方案">${c.scheme_name ? person(c.scheme_name, 22, c.scheme_avatar) : '<span class="hint">—</span>'}</td>
     <td class="hm" data-l="深化">${c.detail_name ? person(c.detail_name, 22, c.detail_avatar) : '<span class="hint">—</span>'}</td>
     <td class="hm" data-l="意向">${c.grade?`<span class="grade ${esc(c.grade)}">${esc(c.grade)}</span>`:'<span class="hint">—</span>'}</td>
@@ -1139,23 +1138,21 @@ async function loadCustTimeline(cid){
 function custFlowCard(c){
   if(!document.getElementById('cfStyle')){
     const st = document.createElement('style'); st.id = 'cfStyle';
-    st.textContent = `.cf-head{font-size:13px;color:var(--fg2);margin:0 0 10px}.cf-head b{color:var(--fg)}.cf-row{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}.cf-st{flex:0 0 auto;min-width:108px;padding:8px 10px;border:1px solid var(--line2);border-radius:10px;background:var(--c-card);position:relative}.cf-st i{position:absolute;top:-7px;left:8px;width:16px;height:16px;border-radius:50%;font-size:10px;line-height:16px;text-align:center;font-style:normal;background:var(--mut);color:#fff}.cf-st.done{opacity:.75}.cf-st.done i{background:var(--ok)}.cf-st.current{border-color:var(--acc);box-shadow:0 0 0 2px var(--c-acc-soft)}.cf-st.current i{background:var(--acc)}.cf-st b{display:block;font-size:12.5px;font-weight:600}.cf-st .cf-u{display:block;margin-top:3px;font-size:12px;color:var(--fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cf-st .cf-u em{color:var(--warn);font-style:normal}.cf-assign{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:12px;padding-top:10px;border-top:1px solid var(--line2)}.cf-assign label{display:block;font-size:12px;color:var(--fg2);margin-bottom:3px}.cf-assign select{min-width:150px;height:34px;padding:0 8px;border:1px solid var(--line);border-radius:7px;background:var(--c-card);color:var(--fg)}`;
+    st.textContent = `.cf-steps .st{min-width:0;padding:0 2px;font-size:12px}.cf-steps .st .cf-p{display:block;margin-top:2px;font-size:10.5px;color:var(--fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}.cf-steps .st .cf-p em{color:var(--warn);font-style:normal}.cf-proj{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0 0;padding-top:10px;border-top:1px solid var(--line2);font-size:13px;color:var(--fg2)}.cf-proj b{color:var(--fg)}.cf-assign{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:10px}.cf-assign label{display:block;font-size:12px;color:var(--fg2);margin-bottom:3px}.cf-assign select{min-width:150px;height:34px;padding:0 8px;border:1px solid var(--line);border-radius:7px;background:var(--c-card);color:var(--fg)}`;
     document.head.appendChild(st);
   }
   setTimeout(() => loadCustFlow(c.id), 30);
-  return `<div class="card" style="margin-bottom:12px" id="custFlow"><h3>项目流程与负责人 <span class="hint" style="font-weight:400">走到哪一步、每一步谁负责</span></h3>${loadingBox()}</div>`;
+  return `<div class="card" style="margin-bottom:12px" id="custFlow"><h3>项目进度与负责人 <span class="hint" style="font-weight:400">客户走到哪一步、每一步谁负责</span></h3>${loadingBox()}</div>`;
 }
 async function loadCustFlow(cid){
-  const el = $('#custFlow'); if(!el || el.dataset.cid === String(cid) && el.dataset.loaded) return;
+  const el = $('#custFlow'); if(!el) return;
   try{
     const r = await api('/customers/' + cid + '/flow');
-    el.dataset.cid = String(cid); el.dataset.loaded = '1';
-    const cur = r.project ? (r.stages[r.project.stage_index] || {}).name : '';
-    const chip = s => `<div class="cf-st ${s.status}"><i>${s.status === 'done' ? '✓' : s.status === 'current' ? '●' : ''}</i><b>${esc(s.name)}</b><span class="cf-u" title="${esc(s.user ? s.user.name : '待安排')}">${s.user ? esc(s.user.name) : '<em>待安排</em>'}</span></div>`;
+    const step = (s, i) => `<div class="st ${s.status === 'done' ? 'done' : s.status === 'current' ? 'cur' : ''}"><i>${s.status === 'done' ? '✓' : i + 1}</i>${esc(s.name)}<span class="cf-p" title="${esc(s.users.length ? s.users.map(u => u.name).join(' / ') : '待安排' + (s.hint ? '（' + s.hint + '）' : ''))}">${s.users.length ? esc(s.users.map(u => u.name).join(' / ')) : `<em>待安排</em>`}</span></div>`;
     const canEd = hasPerm('cust.edit') || hasPerm('cust.assign');
-    el.innerHTML = `<h3>项目流程与负责人 <span class="hint" style="font-weight:400">走到哪一步、每一步谁负责</span></h3>
-      <p class="cf-head">${r.project ? `交付项目 <b>${esc(r.project.name)}</b> · 当前环节 <b>${esc(cur || '—')}</b>` : '尚未创建交付项目（签约后由销售创建），下面先按指派显示方案 / 深化负责人'}</p>
-      <div class="cf-row">${(r.stages || []).map(chip).join('')}</div>
+    el.innerHTML = `<h3>项目进度与负责人 <span class="hint" style="font-weight:400">客户走到哪一步、每一步谁负责</span></h3>
+      <div class="steps cf-steps">${(r.stages || []).map(step).join('')}</div>
+      <p class="hint" style="margin:10px 0 0">当前：<b style="color:var(--fg)">${esc((r.stages || []).find(x => x.status === 'current')?.name || '—')}</b>${r.project ? ` · 交付项目「${esc(r.project.name)}」在 <b style="color:var(--fg)">${esc(r.project.stage || '—')}</b>${r.project.user ? '，负责人 ' + esc(r.project.user.name) : ''}` : ' · 还没有创建交付项目'}</p>
       ${canEd ? `<div class="cf-assign">
         <div><label>方案负责人</label><select id="cfScheme"></select></div>
         <div><label>深化负责人</label><select id="cfDetail"></select></div>
@@ -1168,7 +1165,7 @@ async function loadCustFlow(cid){
     const opt = (sel, curId) => { sel.innerHTML = '<option value="">— 未指派（按交接自动分配）</option>' + people.map(u => `<option value="${u.id}" ${Number(curId) === Number(u.id) ? 'selected' : ''}>${esc(u.name)}</option>`).join(''); };
     opt($('#cfScheme'), r.customer.scheme_user_id); opt($('#cfDetail'), r.customer.detail_user_id);
   }catch(e){
-    el.innerHTML = `<h3>项目流程与负责人</h3><div class="err">${esc(e.message)} <button class="sm" onclick="S.cache.custFlow=null;loadCustFlow(${cid})">重试</button></div>`;
+    el.innerHTML = `<h3>项目进度与负责人</h3><div class="err">${esc(e.message)} <button class="sm" onclick="loadCustFlow(${cid})">重试</button></div>`;
   }
 }
 async function saveCustDesign(cid){

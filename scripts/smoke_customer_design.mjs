@@ -53,14 +53,14 @@ check("找到张三名下客户", !!mine, mine ? `#${mine.id} ${mine.name}` : ""
 const cid = mine.id;
 
 [s, j] = await call("GET", `/api/customers/${cid}/flow`);
-check("流程条：未指派时方案/深化环节为待安排", s === 200 && (j?.stages || []).length === 12 && j.stages.filter((x) => x.role === "scheme").every((x) => !x.user), `${s} ${(j?.stages || []).map((x) => x.status).join(",")}`);
+check("流程条：按客户 9 个阶段显示，未指派时方案/深化环节为待安排", s === 200 && (j?.stages || []).length === 9 && j.stages[2].users[0]?.name === mine.owner_name && j.stages[4].users.length === 0 && j.stages[4].hint === "方案 / 深化", `${s} ${(j?.stages || []).map((x) => x.status).join(",")}`);
 
 check("张三登录", await login("zhangsan"));
 [s, j] = await call("POST", `/api/customers/${cid}/assign-design`, { scheme_user_id: schemeU.id, detail_user_id: detailU.id });
 check("销售指派方案 + 深化", s === 200 && j?.changed === 2, `${s} ${JSON.stringify(j?.log || j?.error)}`);
 [s, j] = await call("GET", `/api/customers/${cid}/flow`);
-check("流程条：方案环节显示方案负责人、深化环节显示深化负责人", s === 200 && j.stages.filter((x) => x.role === "scheme").every((x) => x.user?.name === schemeU.name) && j.stages.filter((x) => x.role === "detail").every((x) => x.user?.name === detailU.name));
-check("流程条：当前没有交付项目", j?.project === null);
+check("流程条：方案报价=方案负责人、方案深化=方案+深化、方案下单=深化负责人", s === 200 && j.stages[2].users[0]?.name === schemeU.name && j.stages[4].users.map((u) => u.name).join("/") === `${schemeU.name}/${detailU.name}` && j.stages[6].users[0]?.name === detailU.name, JSON.stringify(j.stages.map((x) => x.users.map((u) => u.name).join("/"))));
+check("流程条：当前没有交付项目，当前阶段=新增客户", j?.project === null && j.current === 0 && j.stages[0].status === "current");
 [s, j] = await call("GET", `/api/customers/${cid}`);
 check("客户详情带出方案/深化姓名", j?.customer?.scheme_user_name === schemeU.name && j.customer.detail_user_name === detailU.name);
 [s, j] = await call("GET", `/api/customers?scheme=${schemeU.id}`);
@@ -86,7 +86,7 @@ check("方案岗不能指派（403）", s === 403, `${s} ${j?.error || ""}`);
 
 check("老板登录", await login("laoban"));
 [s, j] = await call("GET", `/api/customers/${cid}/flow`);
-check("老板看到的流程条：方案=更改后的人、深化不变", s === 200 && j.stages.filter((x) => x.role === "scheme").every((x) => x.user?.name === other.name) && j.stages.filter((x) => x.role === "detail").every((x) => x.user?.name === detailU.name));
+check("老板看到的流程条：方案=更改后的人、深化不变", s === 200 && j.stages[2].users[0]?.name === other.name && j.stages[6].users[0]?.name === detailU.name);
 [s, j] = await call("GET", "/api/customers/" + cid);
 const logs = (j?.customer?.audit || []).filter((a) => a.action === "assign_design");
 check("指派与更改都写入了客户记录", logs.length >= 2, `${logs.length} 条`);

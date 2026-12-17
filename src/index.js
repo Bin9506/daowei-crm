@@ -812,31 +812,29 @@ async function api(req, env, url) {
     return json({ ok: true, changed: changed.length, log: changed });
   }
 
-  /* 客户流程条：项目走到哪一步、每一步谁负责（已走过取交接记录，当前取项目处理人，未走到取客户上指派的方案/深化） */
+  /* 客户流程条：按客户的 9 个阶段显示走到哪一步、每一步谁负责
+     sales=销售负责人 owner；scheme=方案负责人；design=方案+深化；detail=深化负责人；deliver=交付项目负责人 */
   if ((md = p.match(/^\/customers\/(\d+)\/flow$/)) && m === "GET") {
     const c = await loadCustomer(env, me, Number(md[1]));
     if (!c) return bad("客户不存在或无权查看", 404);
     const pr = await one(env, "SELECT id,name,status,stage,assignee_id,owner_id,workflow FROM projects WHERE customer_id=? AND status='active' ORDER BY id DESC LIMIT 1", c.id);
-    let stages = DEFAULT_WORKFLOW.stages;
-    try { if (pr && pr.workflow) { const w = JSON.parse(pr.workflow); if (w && Array.isArray(w.stages) && w.stages.length) stages = w.stages; } } catch (e) { }
-    const cur = pr ? stages.findIndex((x) => x.key === pr.stage) : -1;
     const uname = async (uid) => { if (!uid) return null; const u = await one(env, "SELECT id,name FROM users WHERE id=?", uid); return u ? { id: u.id, name: u.name } : null; };
-    const handovers = pr ? await all(env, "SELECT to_stage,to_user_id,to_name,status FROM project_handovers WHERE project_id=? AND status='confirmed' ORDER BY id", pr.id) : [];
-    const rows = [];
-    for (let i = 0; i < stages.length; i++) {
-      const st = stages[i]; let user = null, via = "";
-      const h = handovers.find(x => x.to_stage === st.key);
-      if (h) { user = h.to_user_id ? (await uname(h.to_user_id)) : (h.to_name ? { id: null, name: h.to_name } : null); via = "handover"; }
-      if (!user && i === cur) { user = (await uname(pr.assignee_id)) || (await uname(pr.owner_id)); via = "current"; }
-      if (!user && i > cur) {
-        if (st.role === "scheme" && c.scheme_user_id) { user = await uname(c.scheme_user_id); via = "planned"; }
-        else if (st.role === "detail" && c.detail_user_id) { user = await uname(c.detail_user_id); via = "planned"; }
-        else if (st.role === "sales" && c.owner_id) { user = await uname(c.owner_id); via = "planned"; }
-      }
-      rows.push({ key: st.key, name: st.name, role: st.role || "", status: i < cur ? "done" : i === cur ? "current" : "todo", via, user });
-    }
-    return json({ project: pr ? { id: pr.id, name: pr.name, stage_index: cur } : null, stages: rows,
-      customer: { scheme_user_id: c.scheme_user_id || null, scheme_user: await uname(c.scheme_user_id), detail_user_id: c.detail_user_id || null, detail_user: await uname(c.detail_user_id), owner: await uname(c.owner_id) } });
+    const owner = await uname(c.owner_id), scheme = await uname(c.scheme_user_id), detail = await uname(c.detail_user_id);
+    const deliver = pr ? ((await uname(pr.assignee_id)) || (await uname(pr.owner_id))) : null;
+    const cur = STAGES.indexOf(c.stage);
+    const ROLE = ["sales", "sales", "scheme", "sales", "design", "sales", "detail", "deliver", "deliver"];
+    const HINT = { sales: "销售", scheme: "方案", design: "方案 / 深化", detail: "深化", deliver: "后端 / 交付" };
+    let projStage = "";
+    if (pr) { try { const w = JSON.parse(pr.workflow || "null"); projStage = ((w && w.stages) || []).find((x) => x.key === pr.stage)?.name || pr.stage; } catch (e) { projStage = pr.stage; } }
+    const rows = STAGES.map((name, i) => {
+      const role = ROLE[i] || "sales";
+      const users = role === "design" ? [scheme, detail] : role === "scheme" ? [scheme || owner] : role === "detail" ? [detail] : role === "deliver" ? [deliver] : [owner];
+      return { name, role, status: i < cur ? "done" : i === cur ? "current" : "todo", hint: HINT[role],
+        users: users.filter(Boolean).map((u) => ({ id: u.id, name: u.name })) };
+    });
+    return json({ current: cur, stages: rows,
+      project: pr ? { id: pr.id, name: pr.name, stage: projStage, user: deliver } : null,
+      customer: { scheme_user_id: c.scheme_user_id || null, scheme_user: scheme, detail_user_id: c.detail_user_id || null, detail_user: detail, owner } });
   }
 
   /* 改客户（阶段/池/负责人/备注/金额） */
