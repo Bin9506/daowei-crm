@@ -41,7 +41,7 @@ function yoyRange(from, to) {
   return { from: s(from), to: s(to) };
 }
 
-import { projectRoutes, ROLE_PRESETS } from "./projects.js";
+import { projectRoutes, ROLE_PRESETS, DEFAULT_WORKFLOW } from "./projects.js";
 import { issueRoutes } from "./issues.js";
 import { messageRoutes } from "./messaging.js";
 import { hrRoutes } from "./hr.js";
@@ -637,11 +637,13 @@ async function api(req, env, url) {
   if (p === "/customers" && m === "GET") {
     const qs = url.searchParams;
     const sc = scope(me);
-    let sql = "SELECT c.*,u.name owner_name FROM customers c LEFT JOIN users u ON u.id=c.owner_id WHERE 1=1 AND c.deleted_at IS NULL" + sc.sql;
+    let sql = "SELECT c.*,u.name owner_name,su.name scheme_user_name,du.name detail_user_name FROM customers c LEFT JOIN users u ON u.id=c.owner_id LEFT JOIN users su ON su.id=c.scheme_user_id LEFT JOIN users du ON du.id=c.detail_user_id WHERE 1=1 AND c.deleted_at IS NULL" + sc.sql;
     const args = [...sc.args];
     if (qs.get("stage")) { sql += " AND c.stage=?"; args.push(qs.get("stage")); }
     if (qs.get("pool")) { sql += " AND c.pool=?"; args.push(qs.get("pool")); }
     if (qs.get("owner")) { sql += " AND c.owner_id=?"; args.push(Number(qs.get("owner"))); }
+    if (qs.get("scheme")) { sql += " AND c.scheme_user_id=?"; args.push(Number(qs.get("scheme"))); }
+    if (qs.get("detail")) { sql += " AND c.detail_user_id=?"; args.push(Number(qs.get("detail"))); }
     if (qs.get("channel")) { sql += " AND c.channel=?"; args.push(qs.get("channel")); }
     if (qs.get("grade")) { sql += " AND c.grade=?"; args.push(qs.get("grade")); }
     if (qs.get("q")) { sql += " AND (c.name LIKE ? OR c.phone LIKE ? OR c.address LIKE ? OR c.community LIKE ?)"; const k = `%${qs.get("q")}%`; args.push(k, k, k, k); }
@@ -669,8 +671,9 @@ async function api(req, env, url) {
         const list = byCust[r.id] || [];
         const sp = list.find(p => isScheme(p.stage));
         const dp = list.find(p => isDetail(p.stage));
-        r.scheme_name = sp ? sp.nm : null;
-        r.detail_name = dp ? dp.nm : null;
+        // 客户上直接指派的方案 / 深化优先；没指派时退回「项目当前阶段负责人」
+        r.scheme_name = r.scheme_user_name || (sp ? sp.nm : null);
+        r.detail_name = r.detail_user_name || (dp ? dp.nm : null);
         // 兼容旧字段：design_* 仍指向「正在方案/深化的谁」（优先深化，其次方案）
         const cur = dp || sp; r.design_name = cur ? cur.nm : null;
       }
@@ -766,7 +769,74 @@ async function api(req, env, url) {
   if (mm && m === "GET") {
     const c = await loadCustomer(env, me, Number(mm[1]));
     if (!c) return bad("客户不存在或无权查看", 404);
+    const dn = await all(env, "SELECT id,name FROM users WHERE id IN (?,?)", c.scheme_user_id || 0, c.detail_user_id || 0);
+    c.scheme_user_name = (dn.find(x => x.id === c.scheme_user_id) || {}).name || null;
+    c.detail_user_name = (dn.find(x => x.id === c.detail_user_id) || {}).name || null;
     return json({ customer: maskCustomer(me, c) });
+  }
+
+  /* 销售（及管理岗）指派 / 更改方案、深化负责人：客户上直接选，随时可改，每次记审计 */
+  let md;
+  if ((md = p.match(/^\/customers\/(\d+)\/assign-design$/)) && m === "POST") {
+    const id = Number(md[1]);
+    if (!can(me, "cust.edit") && !can(me, "cust.assign")) return bad("当前角色没有「指派方案/深化」权限", 403);
+    const c = await one(env, "SELECT * FROM customers WHERE id=? AND deleted_at IS NULL", id);
+    if (!c) return bad("客户不存在或已在回收站", 404);
+    const sc = scope(me);
+    if (sc.sql) { const ok = await one(env, `SELECT 1 x FROM customers c WHERE c.id=? AND ${sc.sql.replace(/^\s*AND\s+/i, "")}`, id, ...sc.args); if (!ok) return bad("只能为自己名下的客户指派", 403); }
+    const b = await body();
+    const sets = [], args = [], changed = [];
+    let errMsg = "";
+    const pick = async (key, label) => {
+      if (b[key] === undefined) return;
+      let v = b[key];
+      if (v === null || v === "" || Number(v) === 0) v = null;
+      else {
+        v = Number(v);
+        const u = await one(env, "SELECT u.id,u.name FROM users u JOIN employees e ON e.user_id=u.id AND e.status='active' WHERE u.id=? AND u.active=1", v);
+        if (!u) { errMsg = `${label}不存在或已离职`; return; }
+      }
+      if (String(c[key] ?? "") === String(v ?? "")) return;
+      const oldName = c[key] ? ((await one(env, "SELECT name FROM users WHERE id=?", c[key])) || {}).name || "未知" : "未指派";
+      const newName = v ? ((await one(env, "SELECT name FROM users WHERE id=?", v)) || {}).name || "未知" : "未指派";
+      sets.push(`${key}=?`); args.push(v); changed.push(`${label}：${oldName} → ${newName}`);
+    };
+    await pick("scheme_user_id", "方案负责人");
+    if (errMsg) return bad(errMsg);
+    await pick("detail_user_id", "深化负责人");
+    if (errMsg) return bad(errMsg);
+    if (!sets.length) return json({ ok: true, changed: 0 });
+    sets.push("updated_at=?"); args.push(nowCN(), id);
+    await run(env, `UPDATE customers SET ${sets.join(",")} WHERE id=?`, ...args);
+    await audit(env, me, "customer", id, "assign_design", c.name, "", changed.join("；"));
+    return json({ ok: true, changed: changed.length, log: changed });
+  }
+
+  /* 客户流程条：项目走到哪一步、每一步谁负责（已走过取交接记录，当前取项目处理人，未走到取客户上指派的方案/深化） */
+  if ((md = p.match(/^\/customers\/(\d+)\/flow$/)) && m === "GET") {
+    const c = await loadCustomer(env, me, Number(md[1]));
+    if (!c) return bad("客户不存在或无权查看", 404);
+    const pr = await one(env, "SELECT id,name,status,stage,assignee_id,owner_id,workflow FROM projects WHERE customer_id=? AND status='active' ORDER BY id DESC LIMIT 1", c.id);
+    let stages = DEFAULT_WORKFLOW.stages;
+    try { if (pr && pr.workflow) { const w = JSON.parse(pr.workflow); if (w && Array.isArray(w.stages) && w.stages.length) stages = w.stages; } } catch (e) { }
+    const cur = pr ? stages.findIndex((x) => x.key === pr.stage) : -1;
+    const uname = async (uid) => { if (!uid) return null; const u = await one(env, "SELECT id,name FROM users WHERE id=?", uid); return u ? { id: u.id, name: u.name } : null; };
+    const handovers = pr ? await all(env, "SELECT to_stage,to_user_id,to_name,status FROM project_handovers WHERE project_id=? AND status='confirmed' ORDER BY id", pr.id) : [];
+    const rows = [];
+    for (let i = 0; i < stages.length; i++) {
+      const st = stages[i]; let user = null, via = "";
+      const h = handovers.find(x => x.to_stage === st.key);
+      if (h) { user = h.to_user_id ? (await uname(h.to_user_id)) : (h.to_name ? { id: null, name: h.to_name } : null); via = "handover"; }
+      if (!user && i === cur) { user = (await uname(pr.assignee_id)) || (await uname(pr.owner_id)); via = "current"; }
+      if (!user && i > cur) {
+        if (st.role === "scheme" && c.scheme_user_id) { user = await uname(c.scheme_user_id); via = "planned"; }
+        else if (st.role === "detail" && c.detail_user_id) { user = await uname(c.detail_user_id); via = "planned"; }
+        else if (st.role === "sales" && c.owner_id) { user = await uname(c.owner_id); via = "planned"; }
+      }
+      rows.push({ key: st.key, name: st.name, role: st.role || "", status: i < cur ? "done" : i === cur ? "current" : "todo", via, user });
+    }
+    return json({ project: pr ? { id: pr.id, name: pr.name, stage_index: cur } : null, stages: rows,
+      customer: { scheme_user_id: c.scheme_user_id || null, scheme_user: await uname(c.scheme_user_id), detail_user_id: c.detail_user_id || null, detail_user: await uname(c.detail_user_id), owner: await uname(c.owner_id) } });
   }
 
   /* 改客户（阶段/池/负责人/备注/金额） */
