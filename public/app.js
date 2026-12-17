@@ -990,7 +990,8 @@ body = custProjCard(c) + `
       : s==='confirmed' ? '<span class="tag ok">已确认</span>'
       : '<span class="tag ok">已完成</span>';
     const taskActs = x => {
-      if(!canEd) return '';
+      // 设计师本人可以处理自己的任务（后端同样允许），不要求有客户编辑权限
+      if(!canEd && x.designer_id !== S.me.id) return '';
       const b = (label, act, cls) => `<button class="sm ${cls||''}" onclick="taskAction(${x.id},'${act}')">${label}</button>`;
       if(x.status==='todo') return b('接单','accept','pri');
       if(x.status==='accepted') return b('开始','start','pri');
@@ -1003,19 +1004,19 @@ body = custProjCard(c) + `
     body = `
     <div class="card" style="margin-bottom:12px"><h3 style="justify-content:space-between"><span>量房记录 · ${vs.length}</span>
       ${canEd?`<button class="sm pri" style="margin-left:auto" onclick="openVisitModal(${c.id})">＋ 预约量房</button>`:''}</h3>
-      ${vs.length?`<table class="mob"><thead><tr><th>时间</th><th>地址</th><th>量房人</th><th>状态</th>${canEd?'<th>操作</th>':''}</tr></thead><tbody>
+      ${vs.length?`<table class="mob"><thead><tr><th>时间</th><th>地址</th><th>量房人</th><th>状态</th>${(canEd || vs.some(v=>v.measurer_id===S.me.id))?'<th>操作</th>':''}</tr></thead><tbody>
         ${vs.map(v=>`<tr>
           <td data-l="时间">${esc(String(v.visit_at||'').replace('T',' ').slice(0,16)||'—')}</td>
           <td data-l="地址">${esc(v.address||'—')}</td>
           <td data-l="量房人">${esc(v.measurer_name||'—')}</td>
           <td data-l="状态">${vTag(v.status)}</td>
-          ${canEd?`<td data-l="操作" style="text-align:right;white-space:nowrap">${v.status==='planned'?`<button class="sm pri" onclick="visitDone(${v.id})">标记完成</button>`:''}</td>`:''}
+          ${(canEd || v.measurer_id===S.me.id)?`<td data-l="操作" style="text-align:right;white-space:nowrap">${v.status==='planned'?`<button class="sm pri" onclick="visitDone(${v.id})">标记完成</button>`:''}</td>`:''}
         </tr>`).join('')}
       </tbody></table>`:emptyBox('暂无量房记录')}
     </div>
     <div class="card"><h3 style="justify-content:space-between"><span>设计任务 · ${ts.length}</span>
       ${canEd?`<button class="sm pri" style="margin-left:auto" onclick="openTaskModal(${c.id})">＋ 新建任务</button>`:''}</h3>
-      ${ts.length?`<table class="mob"><thead><tr><th>编号</th><th>标题</th><th>设计师</th><th>截止</th><th>状态</th>${canEd?'<th>操作</th>':''}</tr></thead><tbody>
+      ${ts.length?`<table class="mob"><thead><tr><th>编号</th><th>标题</th><th>设计师</th><th>截止</th><th>状态</th><th>操作</th></tr></thead><tbody>
         ${ts.map(x=>{
           const open = S.cache.designOpen === x.id;
           return `<tr>
@@ -1024,11 +1025,11 @@ body = custProjCard(c) + `
           <td data-l="设计师">${esc(x.designer_name||'—')}</td>
           <td data-l="截止">${esc(dt(x.due_at)||'—')}</td>
           <td data-l="状态">${tTag(x.status)}</td>
-          ${canEd?`<td data-l="操作" style="text-align:right;white-space:nowrap">${taskActs(x)}<button class="sm ghost" onclick="toggleVersions(${x.id})">版本</button></td>`:''}
+          <td data-l="操作" style="text-align:right;white-space:nowrap">${taskActs(x)}<button class="sm ghost" onclick="toggleVersions(${x.id})">版本</button></td>
         </tr>
-        <tr class="versrow" id="vers-${x.id}" style="display:${open?'':'none'}"><td colspan="${canEd?6:5}" data-l="方案版本" style="background:#fafbfd">
+        <tr class="versrow" id="vers-${x.id}" style="display:${open?'':'none'}"><td colspan="6" data-l="方案版本" style="background:#fafbfd">
           <div class="vlist"><p class="hint">加载中…</p></div>
-          ${canEd?`<div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line2)">
+          ${(canEd || x.designer_id===S.me.id)?`<div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line2)">
             <div><label>上传新版本（图片）</label><input id="vfile-${x.id}" type="file" accept="image/*"></div>
             <div><label>版本备注（可选）</label><input id="vnote-${x.id}" placeholder="比如：按客户意见调整了厨房"></div>
             <div class="btncell"><button class="sm pri" onclick="uploadVersion(${x.id},${c.id})">上传新版本</button></div>
