@@ -214,20 +214,7 @@ export async function projectRoutes(ctx) {
       q("SELECT * FROM project_handovers WHERE project_id=? ORDER BY id DESC", pr.id).all(),
     ]);
     const stageChecklist = checklistFor(pr.stage); const nextStage = wf.stages[idxOf(wf, pr.stage) + 1] || null;
-    // 各阶段起止（由节点时间派生）：进入时间=该阶段起始节点时间，结束时间=下一阶段节点时间
-    const ascNodes = (nodes.results || []).slice().reverse();
-    let curKey = wf.stages[0]?.key, curStart = pr.created_at, curActor = null;
-    const stageTimes = [];
-    for (const n of ascNodes) {
-      if ((n.kind === "stage" || n.kind === "correct") && n.to_stage) {
-        if (curKey) stageTimes.push({ stage_key: curKey, started_at: curStart, ended_at: n.created_at, actor_name: curActor });
-        curKey = n.to_stage; curStart = n.created_at; curActor = n.actor_name || null;
-      }
-    }
-    if (curKey) stageTimes.push({ stage_key: curKey, started_at: curStart, ended_at: null, actor_name: curActor });
-    for (const st of stageTimes) st.stage_name = stageName(wf, st.stage_key);
     return json({ project: { ...pr, stage_name: stageName(wf, pr.stage), stage_index: idxOf(wf, pr.stage) }, workflow: wf, stage_checklist: stageChecklist, require_handover: stageChecklist.length > 0 && !!nextStage,
-      stage_times: stageTimes,
       nodes: nodes.results || [], attachments: atts.results || [], issues: issues.results || [], acceptances: accepts.results || [],
       payments: pays.results || [], order_paid,
       handovers: (handovers.results || []).map(h => { let c = null; try { c = JSON.parse(h.checklist_json); } catch {} return { ...h, checklist: c }; }) });
@@ -335,11 +322,10 @@ export async function projectRoutes(ctx) {
     if (ti < 0) return bad("目标阶段不存在");
     if (ti === from) return bad("项目已经在这个阶段");
     const forward = ti === from + 1;
-    // 需要岗位交接的阶段：有「推进阶段」权限即可直接推进（销售安排到方案/深化不再卡在接收人确认）；
-    // 无推进权限者仍需先完成交接确认，或由有「更正」权限者填写原因推进
+    // 需要岗位交接的阶段：普通前进必须先有待确认/已确认交接；有「更正」权限者可跳过（须原因+审计）
     if (forward && HANDOVER_CHECKLISTS[pr.stage]) {
       const hoOk = await q("SELECT 1 x FROM project_handovers WHERE project_id=? AND from_stage=? AND to_stage=? AND status='confirmed' LIMIT 1", pr.id, pr.stage, to).first();
-      if (!hoOk && !can(me, "project.advance")) {
+      if (!hoOk) {
         if (!can(me, "project.correct")) return bad("该阶段需要先发起并完成交接（接收人确认）后才能推进；或由有「更正」权限的人填写原因直接推进");
         if (!String(b.reason || "").trim()) return bad("跳过交接直接推进必须填写原因");
       }

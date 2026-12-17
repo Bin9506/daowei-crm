@@ -42,7 +42,7 @@ async function viewHome(v){
   const today = d.today || '';
   const week = ['日','一','二','三','四','五','六'][new Date().getDay()];
   const mine = d.mine || 0, goal = d.goal || 0;
-  const isBoss = ['owner','admin','gm','chairman'].includes(S.me.role) || hasPerm('cust.view_all');
+  const isBoss = ['owner','admin'].includes(S.me.role) || hasPerm('cust.view_all');
   // 看全店的角色才显示客户大图表；岗位员工（销售/方案/深化/后端/交付等）只看自己的待办
   const showCharts = isBoss && S.cache.chartsOpen === true;
 
@@ -272,13 +272,10 @@ async function viewBoard(v){
 
 async function viewList(v){
   const f = S.cache.listFilter || (S.cache.listFilter={});
-  if(!S.cache.owners){ try{ S.cache.owners=(await api('/owners')).rows||[]; }catch(e){ S.cache.owners=[]; } }
-  const owners = S.cache.owners;
   const qs = new URLSearchParams(Object.entries(f).filter(([,x])=>x)).toString();
   v.innerHTML=phead('客户', null, viewSwitch('list')) + `<div class="card">
     <div class="filters">
       <div class="fw"><input id="lfq" placeholder="搜姓名 / 电话 / 小区" value="${esc(f.q||'')}" oninput="setF('q',this.value)"></div>
-      <select onchange="setF('owner',this.value)"><option value="">全部负责人</option>${owners.map(o=>`<option value="${o.id}" ${String(f.owner)===String(o.id)?'selected':''}>${esc(o.name||('#'+o.id))}</option>`).join('')}</select>
       <select onchange="setF('stage',this.value)"><option value="">全部阶段</option>${S.stages.map(s=>`<option ${f.stage===s?'selected':''}>${s}</option>`).join('')}</select>
       <select onchange="setF('pool',this.value)"><option value="">全部池</option>${S.pools.map(s=>`<option ${f.pool===s?'selected':''}>${s}</option>`).join('')}</select>
       <select onchange="setF('grade',this.value)"><option value="">全部意向</option>${['A','B','C'].map(g=>`<option ${f.grade===g?'selected':''}>${g}</option>`).join('')}</select>
@@ -309,8 +306,8 @@ async function viewList(v){
     <td class="hm" data-l="小区/户型">${esc(c.community||'—')}${c.house_type?' · '+esc(c.house_type):''}${c.area?' · '+esc(c.area)+'㎡':''}</td>
     <td class="hm" data-l="渠道"><span class="chan">${esc(c.channel||'—')}</span></td>
     <td class="hm" data-l="阶段"><span class="tag ${stageCls(c.stage)}">${esc(c.stage)}</span></td>
-    <td class="hm" data-l="方案">${c.scheme_name ? person(c.scheme_name, 22, c.scheme_avatar)+(c.scheme_stage?`<span class="sub">${esc(c.scheme_stage)}</span>`:'') : '<span class="hint">—</span>'}</td>
-    <td class="hm" data-l="深化">${c.detail_name ? person(c.detail_name, 22, c.detail_avatar)+(c.detail_stage?`<span class="sub">${esc(c.detail_stage)}</span>`:'') : '<span class="hint">—</span>'}</td>
+    <td class="hm" data-l="方案">${c.scheme_name ? person(c.scheme_name, 22, c.scheme_avatar) : '<span class="hint">—</span>'}</td>
+    <td class="hm" data-l="深化">${c.detail_name ? person(c.detail_name, 22, c.detail_avatar) : '<span class="hint">—</span>'}</td>
     <td class="hm" data-l="意向">${c.grade?`<span class="grade ${esc(c.grade)}">${esc(c.grade)}</span>`:'<span class="hint">—</span>'}</td>
     <td class="hm" data-l="负责人">${person(c.owner_name||'未分配', 22, c.owner_avatar)}</td>
     <td class="hm" data-l="报价">${moneyOr(c.quote_amount) ? '¥'+money(c.quote_amount) : '<span class="hint">—</span>'}</td>
@@ -319,7 +316,6 @@ async function viewList(v){
   ${rows.length?'':emptyBox('没有符合条件的客户')}`;
 }
 function resetFilter(){ S.cache.listFilter = {}; if(S.tab==='list') viewList($('#view')); }
-function renderPersonConv(v){ const list=S.cache.pcPeople||[]; const p=list.find(x=>String(x.id)===String(v))||list[0]; if(!p||!S.convTrio) return; const el=$('#pcBody'); if(el) el.innerHTML=S.convTrio(p.intent,p.dep,p.win,p.n); }
 
 async function viewWarn(v){
   v.innerHTML='<p class="hint">加载中…</p>';
@@ -407,28 +403,6 @@ async function viewStats(v){
   };
   const donut = (pct, color, label, sub, big) => `<div class="donut">${ring(pct, color, big, label)}<div class="ds">${sub}</div></div>`;
 
-  /* 意向 / 定金 / 成交 三环 + 堆叠比例条：简洁直观看出各环节占比 */
-  const convTrio = (intent, dep, win, n) => {
-    const col = { intent:'#2f6bff', dep:'#d97706', win:'#0c9d3f' };
-    const pc = (v)=> n? Math.round(v/n*1000)/10 : 0;
-    const seg = (v)=> n? (v/n*100) : 0;
-    const rows = [
-      ['意向客户', intent, col.intent, '有 A/B/C 意向等级'],
-      ['定金客户', dep, col.dep, '已交定金 / 首款'],
-      ['成交客户', win, col.win, '阶段为成交及之后'],
-    ];
-    return `<div class="donuts" style="grid-template-columns:repeat(3,minmax(0,1fr))">
-      ${rows.map(([lab,v,co,tip])=>donut(pc(v), co, lab, `${v} 户 / 总 ${n} 户`, pc(v)+'%')).join('')}
-    </div>
-    <div class="convbar" style="display:flex;height:14px;border-radius:8px;overflow:hidden;margin:16px 0 8px;background:#eceff5">
-      ${rows.map(([lab,v,co])=>seg(v)>0?`<div title="${lab} ${v} 户 ${pc(v)}%" style="width:${seg(v)}%;background:${co};transition:width .6s ease"></div>`:'').join('')}
-    </div>
-    <div style="display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--mut)">
-      ${rows.map(([lab,v,co])=>`<span style="display:inline-flex;align-items:center;gap:6px"><i style="width:10px;height:10px;border-radius:3px;background:${co};display:inline-block"></i>${lab} <b style="color:var(--fg);font-variant-numeric:tabular-nums">${pc(v)}%</b> <span style="opacity:.7">(${v}户)</span></span>`).join('')}
-    </div>`;
-  };
-  S.convTrio = convTrio;
-
   /* 阶段漏斗（人工 + 比例）*/
   const maxN = Math.max(1, ...s.funnel.map(x=>x.n));
   const funnelRow = (label, n, prevN, color) => `<div class="frow"><span class="fl"><i style="background:${color}"></i>${label}</span>
@@ -436,27 +410,7 @@ async function viewStats(v){
       <span class="fn">${n}</span></div>
       ${prevN?`<div class="hint" style="margin:-4px 0 6px 94px;font-size:11.5px">本步转化 <b style="color:${color}">${pctTxt(n,prevN)}</b></div>`:''}`;
 
-  /* 九段漏斗按负责人筛选：只在前端切数据，不重复请求 */
-  const fnStages = s.stages, fnByOwner = s.funnelByOwner || [];
-  S.renderFunnel = (val) => {
-    const box = $('#fnBody'); if(!box) return;
-    let funnel = s.funnel;
-    if(val){ const o = fnByOwner.find(x=>(x.owner_id==null?'null':String(x.owner_id))===String(val)); if(o) funnel = o.funnel; }
-    const mx = Math.max(1, ...funnel.map(x=>x.n));
-    box.innerHTML = fnStages.map((st,i)=>{
-      const n = (funnel.find(x=>x.stage===st)||{}).n||0;
-      const pv = i ? ((funnel.find(x=>x.stage===fnStages[i-1])||{}).n||0) : 0;
-      const color = stageHex(st);
-      return `<div class="frow"><span class="fl"><i style="background:${color}"></i>${st}</span>
-        <div class="fbar"><div style="width:${Math.round(n/mx*100)}%;background:${color}"></div></div>
-        <span class="fn">${n}</span></div>
-        ${pv?`<div class="hint" style="margin:-4px 0 6px 94px;font-size:11.5px">本步转化 <b style="color:${color}">${pctTxt(n,pv)}</b></div>`:''}`;
-    }).join('');
-  };
-  window.renderFunnel = S.renderFunnel;
-
   const people = (s.people||[]).slice().sort((a,b)=> (b.win-a.win) || (b.n-a.n));
-  S.cache.pcPeople = people.map(p=>({id:(p.owner_id==null?'':p.owner_id),name:p.name||'未分配',intent:p.intent||0,dep:p.dep||0,win:p.win||0,n:p.n||0}));
   const maxDeal = Math.max(1, ...people.map(p=>p.deal||0));
 
   $('#statBody').innerHTML = `
@@ -473,18 +427,14 @@ async function viewStats(v){
   <p class="hint" style="margin:-4px 0 16px">成交金额环比：${up(s.amt.deal, s.prev.deal)||'<span class="hint">上一周期没有成交，无法对比</span>'}
     ${s.yoy&&s.yoy.from?` · 同比（${s.yoy.from} ~ ${s.yoy.to}）：${up(s.amt.deal, s.yoy.deal)||'<span class="hint">去年同期没有成交</span>'}`:''}</p>
 
-  <div class="card"><h3>整体转化 <span class="hint" style="font-weight:400">意向 · 定金 · 成交 各占全部录入客户的比例</span></h3>
-    ${convTrio(c.intent||0, c.dep, c.win, c.n)}
-    <p class="hint" style="margin:12px 0 0">报价率 <b>${c.quoteRate}%</b> · 净成交率（剔除无效）<b>${c.winRateValid}%</b> · 有效客户 ${c.valid} 户 · 无效 ${Math.max(0,c.n-c.valid)} 户 · 定金 → 成交 <b>${pctTxt(c.win,c.dep)}</b></p>
-  </div>
-
-  <div class="card"><h3>个人转化 <span class="hint" style="font-weight:400">选一个负责人，看他的意向 · 定金 · 成交占其客户总数的比例</span></h3>
-    ${people.length?`<div style="margin-bottom:14px;max-width:340px">
-      <select id="pcOwner" onchange="renderPersonConv(this.value)" style="width:100%">
-        ${people.map((p,i)=>`<option value="${p.owner_id==null?'':p.owner_id}" ${i===0?'selected':''}>${esc(p.name||'未分配')} · ${p.n} 户</option>`).join('')}
-      </select>
+  <div class="card"><h3>整体转化 <span class="hint" style="font-weight:400">环形＝各环节占全部录入客户的比例</span></h3>
+    <div class="donuts">
+      ${donut(c.touchRate, '#2f6bff', '跟进率', `已跟进 <em>${c.touch}</em> / ${c.n} 户`, c.touchRate+'%')}
+      ${donut(c.quoteRate, '#7a2fd6', '报价率', `出过报价 <em>${c.quote}</em> / ${c.n} 户`, c.quoteRate+'%')}
+      ${donut(c.depRate, '#d97706', '定金率', `已交定金 <em>${c.dep}</em> / ${c.n} 户`, c.depRate+'%')}
+      ${donut(c.winRate, '#0c9d3f', '成交率', `成交 <em>${c.win}</em> / ${c.n} 户`, c.winRate+'%')}
     </div>
-    <div id="pcBody">${(()=>{ const p=people[0]; return convTrio(p.intent||0, p.dep, p.win, p.n); })()}</div>`:emptyBox('这个时间段内还没有个人数据')}
+    <p class="hint" style="margin:12px 0 0">净成交率（剔除无效客户）<b>${c.winRateValid}%</b> · 有效客户 ${c.valid} 户 · 无效 ${Math.max(0,c.n-c.valid)} 户 · 定金 → 成交 <b>${pctTxt(c.win,c.dep)}</b> · 报价 → 成交 <b>${pctTxt(c.win,c.quote)}</b></p>
   </div>
 
   <div class="card"><h3>关键四步 <span class="hint" style="font-weight:400">每步之间掉了多少人</span></h3>
@@ -519,15 +469,9 @@ async function viewStats(v){
       <span class="pv">¥${money(p.deal)}</span><span class="pc">${p.win} 单</span></div>`).join(''):emptyBox('没有数据')}</div>
 
     <div class="card"><h3>九段漏斗 <span class="hint" style="font-weight:400">累计到达该阶段及以上的人数 · 括号内是相对上一步的转化</span></h3>
-    ${(s.funnelByOwner||[]).length?`<div style="margin-bottom:12px;max-width:340px">
-      <select id="fnOwner" onchange="renderFunnel(this.value)" style="width:100%">
-        <option value="">全部负责人（团队）</option>
-        ${s.funnelByOwner.map(o=>`<option value="${o.owner_id==null?'null':o.owner_id}">${esc(o.name)} · ${o.funnel[s.stages.length-1].n} 人</option>`).join('')}
-      </select>
-    </div>`:''}
-    <div id="fnBody">${s.stages.map((st,i)=>{const n=(s.funnel.find(x=>x.stage===st)||{}).n||0;
+    ${s.stages.map((st,i)=>{const n=(s.funnel.find(x=>x.stage===st)||{}).n||0;
       const pv=i?((s.funnel.find(x=>x.stage===s.stages[i-1])||{}).n||0):0;
-      return funnelRow(st, n, pv, stageHex(st));}).join('')}</div></div>
+      return funnelRow(st, n, pv, stageHex(st));}).join('')}</div>
   </div>
 
   <div class="card"><h3>渠道转化率 <span class="hint" style="font-weight:400">哪个渠道来的人最能成单</span></h3>
@@ -591,7 +535,7 @@ async function viewAdmin(v){
   const HEX = { blue: '#2f6bff', green: '#0f9d58', purple: '#7c3aed', red: '#d92d20', black: '#1f2937' };
   const CNAME = { blue: '蓝', green: '绿', purple: '紫', red: '红', black: '黑' };
   const logoMark = brand.logo ? `<img src="${brand.logo}" alt="">` : `<svg viewBox="0 0 24 24">${CUBE_SVG}</svg>`;
-  const isBoss = ['owner','admin','gm','chairman'].includes(S.me.role);
+  const isBoss = S.me.role === 'owner' || S.me.role === 'admin';
 
   const brandCard = (S.me.role === 'admin') ? `<div class="card"><h3>门店外观 <span class="hint" style="font-weight:400">店名、主题色、Logo 改完全店生效</span></h3>
   <label>店名</label><input id="bdName" value="${esc(brand.name)}" maxlength="20">
@@ -811,13 +755,6 @@ async function custTab(t){
         ${S.pools.map(s=>`<option ${c.pool===s?'selected':''}>${s}</option>`).join('')}</select></div>
         ${isMgr?`<div><label>改负责人</label><select id="sOwner" onchange="chOwner(${c.id},this.value)"><option value="">—</option></select></div>`:''}
       </div>
-    </div>
-    <div class="card" style="margin-bottom:12px"><h3>阶段起止记录 <span class="hint" style="font-weight:400">每次进入阶段的开始时间，离开 / 结束时补结束时间</span></h3>
-      ${(c.stage_logs||[]).length?`<table class="mob"><thead><tr><th>阶段</th><th>开始时间</th><th>结束时间</th></tr></thead><tbody>
-        ${c.stage_logs.map(l=>`<tr style="--sc:${stageHex(l.stage)}"><td class="t" data-l="阶段"><b>${esc(l.stage)}</b></td>
-          <td data-l="开始时间">${esc(dtm(l.started_at))}</td>
-          <td data-l="结束时间">${l.ended_at?esc(dtm(l.ended_at)):'<span class="tag acc">进行中</span>'}</td></tr>`).join('')}
-      </tbody></table>`:emptyBox('暂无阶段记录')}
     </div>${zone}`;
   } else if(t==='follow'){
     body = `
@@ -1747,13 +1684,6 @@ async function projTab(t){
       </div>
       ${!canAdv&&!canEdit?'<p class="hint" style="margin:10px 0 0">当前角色没有推进或登记权限。</p>':''}
     </div>
-    <div class="card" style="margin-bottom:12px"><h3>各阶段起止 <span class="hint" style="font-weight:400">进入阶段的时间 / 离开阶段的时间（日期 时分）</span></h3>
-      ${(d.stage_times||[]).length?`<table class="mob"><thead><tr><th>阶段</th><th>开始时间</th><th>结束时间</th></tr></thead><tbody>
-        ${d.stage_times.map(s=>`<tr><td class="t" data-l="阶段"><b>${esc(s.stage_name)}</b></td>
-          <td data-l="开始时间">${esc(dtm(s.started_at))}</td>
-          <td data-l="结束时间">${s.ended_at?esc(dtm(s.ended_at)):'<span class="tag acc">进行中</span>'}</td></tr>`).join('')}
-      </tbody></table>`:emptyBox('暂无阶段记录')}
-    </div>
     ${p.stage_due_at?`<div class="card" style="margin-bottom:12px"><h3>本阶段截止 <span class="hint" style="font-weight:400">${esc(p.stage_due_at)}</span></h3>${p.stage_due_reason?`<p class="hint">调整原因：${esc(p.stage_due_reason)}</p>`:''}${active&&hasPerm('project.advance')?`<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><input id="sdDue" type="date" value="${esc(p.stage_due_at)}" style="max-width:160px"><input id="sdReason" placeholder="调整截止的原因"><button class="sm" onclick="saveStageDue(${p.id})">调整截止</button></div>`:''}</div>`:''}
     <div class="card" style="margin-bottom:12px"><h3>安装安排 <span class="hint" style="font-weight:400">师傅 / 进场时间</span></h3>
       ${p.installer_name||p.install_at ? `<p class="hint" style="margin:0 0 8px">当前：${esc(p.installer_name||'未指定师傅')} ${esc(p.installer_phone||'')}${p.install_at?' · 进场 '+esc(p.install_at):''}</p>` : '<p class="hint" style="margin:0 0 8px">尚未安排师傅和进场时间</p>'}
@@ -1765,7 +1695,7 @@ async function projTab(t){
       </div>` : ''}
     </div>
     <div class="card"><h3>记录 · ${d.nodes.length}</h3>${d.nodes.map(n=>`<div class="tl-item">
-        <div class="th"><b>${KIND[n.kind]||esc(n.kind)}</b><span>${dtm(n.created_at)} · ${esc(n.actor_name||'')}</span></div>
+        <div class="th"><b>${KIND[n.kind]||esc(n.kind)}</b><span>${dt(n.created_at)} · ${esc(n.actor_name||'')}</span></div>
         ${n.from_stage?`<p class="tc">${esc(projStage(wf,n.from_stage))} → ${esc(projStage(wf,n.to_stage))}${n.reason?` <span class="hint">（${esc(n.reason)}）</span>`:''}</p>`:''}
         ${(n.planned_at||n.done_at)?`<p class="tc">计划 ${esc(n.planned_at||'—')}${n.done_at?` · 实际完成 ${esc(n.done_at)}`:' · <span class="tag">未完成</span>'}</p>`:''}
         ${n.note?`<p class="tc">${esc(n.note)}</p>`:''}
