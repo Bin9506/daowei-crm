@@ -149,7 +149,8 @@ const ADMINS = ["owner", "admin"];                     // 管人、改设置、�
 //   isSysAdmin —— 系统运维（备份/恢复/清空数据/门店外观/数据库维护），仅 admin 账号
 // 备份、清空、门店外观等系统级功能一律用 isSysAdmin，不用 role 字符串散散写死。
 const hasRole = (me, k) => !!(me && (me.role === k || (Array.isArray(me.roles) && me.roles.includes(k))));
-const isBoss = (me) => hasRole(me, "owner");
+const BOSS_ROLES = ["owner", "gm", "chairman"];   // 老板级：老板 / 总经理 / 董事长
+const isBoss = (me) => BOSS_ROLES.some(k => hasRole(me, k));
 const isSysAdmin = (me) => hasRole(me, "admin");
 const CUSTOM_PREFIX = "r:";                       // users.username 前缀标记自定义角色账号
 const parseAlias = (un) => {
@@ -235,18 +236,18 @@ const normPerms = (p, base) => {
   return out;
 };
 // 老板 / 系统管理员恒定全权限
-const PERM_LOCKED = ["owner", "admin"];
+const PERM_LOCKED = ["owner", "admin", "gm", "chairman"];
 const isAdmin = (me) => ADMINS.includes(me.role) || !!me?.perms?.["user.manage"];
 // 看全店还是只看自己
 const isSales = (me) => !me?.perms?.["cust.view_all"];
 const can = (me, k) => !!(me?.perms && me.perms[k]);
 const scope = (me) => (isSales(me) ? { sql: " AND owner_id=?", args: [me.id] } : { sql: "", args: [] });
 // 角色排序：数字越大权限越高（用于「不能动比自己权限高的人」）
-const ROLE_RANK = { sales: 1, manager: 2, owner: 3, admin: 4 };
+const ROLE_RANK = { sales: 1, manager: 2, owner: 3, gm: 3, chairman: 3, admin: 4 };
 const ROLE_NAME = { owner: "老板", manager: "店长", sales: "销售", admin: "系统管理员" };
 const BUILTIN_ROLES = ["owner", "manager", "sales", "admin"];
 /* 首次启动预置的岗位（自定义角色）：总经理沿用店长权限，其余按销售基线，老板可在「角色与权限」里改或删 */
-const DEFAULT_CUSTOM_ROLES = [["gm", "总经理", "manager"], ["scheme", "方案", "sales"], ["detail", "深化", "sales"], ["hw", "后端", "sales"], ["butler", "交付", "sales"], ["finance", "财务", "finance"]];
+const DEFAULT_CUSTOM_ROLES = [["gm", "总经理", "manager"], ["chairman", "董事长", "owner"], ["scheme", "方案", "sales"], ["detail", "深化", "sales"], ["hw", "后端", "sales"], ["butler", "交付", "sales"], ["finance", "财务", "finance"]];
 // 工作台模板 / 可映射到的流程阶段默认岗位
 const ROLE_TEMPLATES = ["sales", "scheme", "detail", "hw", "butler", "finance", "manager"];
 const STAGE_ROLE_KEYS = ["sales", "scheme", "detail", "hw", "butler", "owner"];
@@ -286,7 +287,7 @@ async function loadRoles(env, fresh) {
   ROLES_CACHE = { at: now, val: m };
   return m;
 }
-const rankOf = (roles, key) => (BUILTIN_ROLES.includes(key) ? (ROLE_RANK[key] || 0) : 2);
+const rankOf = (roles, key) => (ROLE_RANK[key] != null ? ROLE_RANK[key] : (BUILTIN_ROLES.includes(key) ? 0 : 2));
 const permCount = (r) => PERM_KEYS.filter(k => r?.perms?.[k]).length;
 async function saveRoles(env, roles) {
   dropRoleCache();

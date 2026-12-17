@@ -42,7 +42,7 @@ async function viewHome(v){
   const today = d.today || '';
   const week = ['日','一','二','三','四','五','六'][new Date().getDay()];
   const mine = d.mine || 0, goal = d.goal || 0;
-  const isBoss = ['owner','admin'].includes(S.me.role) || hasPerm('cust.view_all');
+  const isBoss = ['owner','admin','gm','chairman'].includes(S.me.role) || hasPerm('cust.view_all');
   // 看全店的角色才显示客户大图表；岗位员工（销售/方案/深化/后端/交付等）只看自己的待办
   const showCharts = isBoss && S.cache.chartsOpen === true;
 
@@ -535,7 +535,7 @@ async function viewAdmin(v){
   const HEX = { blue: '#2f6bff', green: '#0f9d58', purple: '#7c3aed', red: '#d92d20', black: '#1f2937' };
   const CNAME = { blue: '蓝', green: '绿', purple: '紫', red: '红', black: '黑' };
   const logoMark = brand.logo ? `<img src="${brand.logo}" alt="">` : `<svg viewBox="0 0 24 24">${CUBE_SVG}</svg>`;
-  const isBoss = S.me.role === 'owner' || S.me.role === 'admin';
+  const isBoss = ['owner','admin','gm','chairman'].includes(S.me.role);
 
   const brandCard = (S.me.role === 'admin') ? `<div class="card"><h3>门店外观 <span class="hint" style="font-weight:400">店名、主题色、Logo 改完全店生效</span></h3>
   <label>店名</label><input id="bdName" value="${esc(brand.name)}" maxlength="20">
