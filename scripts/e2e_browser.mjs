@@ -69,7 +69,7 @@ const ev = async (expression) => {
   const r = await cmd("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: true });
   if (r.exceptionDetails) {
     const d = r.exceptionDetails;
-    throw new Error("页面脚本异常: " + (d.exception?.description || d.text));
+    throw new Error("页面脚本异常: " + (d.exception?.description || d.text) + " @" + (d.url || "") + ":" + (d.lineNumber || ""));
   }
   return r.result?.value;
 };
@@ -229,6 +229,7 @@ async function main() {
     await ev(`createCust()`);
     cid = await waitFor(`(S.cache.cust && S.cache.cust.name===${JSON.stringify(CNAME)}) ? S.cache.cust.id : 0`, 20000, "客户详情");
     check("新建客户并打开详情", !!cid, `id=${cid}`);
+    await waitFor(`document.querySelector('#modal').innerText.includes('客户档案')`, 15000, "客户档案渲染");
     const detail = await txt("#modal");
     check("客户详情 DOM 含客户名与档案", detail.includes(CNAME) && detail.includes("客户档案"));
     await shot("01-customer-detail");
@@ -256,6 +257,36 @@ async function main() {
     await ev(`addQuote(${cid})`);
     await waitFor(`document.querySelector('#modal').innerText.includes('报价明细') && document.querySelector('#modal').innerText.includes(${JSON.stringify(QUOTE)})`, 15000);
     check("登记报价", (await txt("#modal")).includes("合计 ¥12,800"));
+
+    // 报价单（多版本 · 按空间明细）
+    await waitFor(`document.querySelector('#qsCard') && !document.querySelector('#qsCard').innerText.includes('加载中')`, 15000, "报价单卡片");
+    await ev(`qsNew(${cid})`);
+    await waitFor(`document.querySelector('#qsTitle')`);
+    const fillRow = async (i, space, name, qty, price) => { const expr = `(()=>{const tr=document.querySelector('#qsItems tr[data-i="${i}"]'); if(!tr) throw new Error('no tr '+${i}+' rows='+document.querySelectorAll('#qsItems tr').length); tr.querySelector('[data-k=space]').value=${JSON.stringify(space)}; tr.querySelector('[data-k=name]').value=${JSON.stringify(name)}; tr.querySelector('[data-k=qty]').value='${qty}'; tr.querySelector('[data-k=unit_price]').value='${price}'; return true;})()`; try { return await ev(expr); } catch (e) { console.log('FILL ERR', expr.slice(0, 200), e.message); throw e; } };
+    await ev(`(()=>{document.querySelector('#qsTitle').value='E2E多版本报价'; document.querySelector('#qsDisc').value='1000'; return true;})()`);
+    await ev(`qsAddRow()`); await ev(`qsAddRow()`); await ev(`qsAddRow()`);
+    await fillRow(0, '主卧', '主卧衣柜', 2, 6000);
+    await fillRow(1, '次卧', '次卧书柜', 1, 3000);
+    await fillRow(2, '阳台', '阳台柜', 1, 2000);
+    await ev(`qsSave()`);
+    await waitFor(`document.querySelectorAll('#qsCard tbody tr').length===1 && document.querySelector('#qsCard').innerText.includes('V1')`, 15000, "报价单 V1");
+    check("报价单：新建 V1（明细 17000 − 整单优惠 1000 = 16000）", (await txt("#qsCard")).includes("¥16,000.00"));
+    const qsFirstId = () => ev(`Number(document.querySelector('#qsCard table tbody tr button[onclick^="qsView"]').getAttribute('onclick').match(/[0-9]+/)[0])`);
+    await ev(`qsCopy(${await qsFirstId()})`);
+    await waitFor(`document.querySelectorAll('#qsCard tbody tr').length===2 && document.querySelector('#qsCard').innerText.includes('V2')`, 15000, "报价单 V2");
+    check("报价单：复制为 V2", true);
+    const qsTopId = await qsFirstId();
+    await ev(`qsCompare(${qsTopId})`);
+    await waitFor(`document.querySelector('#qsCmpTo')`);
+    await ev(`qsCompareGo(${qsTopId})`);
+    await waitFor(`document.querySelector('#qsCmpOut').innerText.includes('无变化')`, 15000, "版本对比");
+    check("报价单：版本对比", (await txt("#qsCmpOut")).includes("无变化"));
+    await shot("04-quote-sheet");
+    await ev(`qsBack()`);
+    await waitFor(`document.querySelector('#qsCard') && !document.querySelector('#qsCard').innerText.includes('加载中')`, 15000, "报价单卡片(返回)");
+    await ev(`[...document.querySelectorAll('#qsCard button')].find(x=>x.textContent==='确认').click()`);
+    await waitFor(`document.querySelector('#qsCard').innerText.includes('已确认')`, 15000, "确认报价单");
+    check("报价单：确认后锁定（首行不再出现编辑/删除）", !/编辑|删除/.test(await ev(`document.querySelector('#qsCard tbody tr').innerText`)));
 
     // 收款
     await ev(`custTab('pay')`);

@@ -937,7 +937,8 @@ async function custTab(t){
         <div><label>金额</label><input id="qAmt" type="number" inputmode="decimal"></div>
         <div class="btncell"><button class="sm pri" onclick="addQuote(${c.id})"${canQuote?'':' disabled'}>${canQuote?'加一行':'无报价权限'}</button></div>
       </div>
-    </div>`;
+    </div>
+    ${(typeof renderQuoteSheetsSection==='function') && hasPerm('deal.quote') ? renderQuoteSheetsSection(c.id) : ''}`;
   } else if(t==='pay'){
     body = `
     <div class="card"><h3>收款记录 <span class="hint" style="font-weight:400">已收 ¥${money(c.paid_amount)}${c.deal_amount?' / 成交 ¥'+money(c.deal_amount):''}</span></h3>
