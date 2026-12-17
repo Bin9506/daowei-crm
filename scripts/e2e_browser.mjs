@@ -14,6 +14,8 @@ const CDP_PORT = 9351;
 const BASE = `http://127.0.0.1:${PORT}`;
 const CDP_HTTP = `http://127.0.0.1:${CDP_PORT}`;
 const CHROME_CANDIDATES = [
+  process.env.CHROME_PATH,                                  // CI（ubuntu）用 CHROME_PATH=/usr/bin/google-chrome
+  "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
   "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
   "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
   path.join(process.env.LOCALAPPDATA || "", "Google", "Chrome", "Application", "chrome.exe"),

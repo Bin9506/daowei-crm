@@ -16,7 +16,7 @@ const PORT = Number(process.env.PORT || 8787);
 const DATA_DIR = process.env.DATA_DIR || path.join(HERE, "data");
 const BACKUP_DIR = process.env.BACKUP_DIR || path.join(HERE, "backups");
 const INIT_MODE = process.env.INIT_MODE || "clean";
-const MAX_BODY = 8 * 1024 * 1024;
+const MAX_BODY = 16 * 1024 * 1024;   // 上传接口单文件上限 12MB，base64 膨胀后需留余量
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(BACKUP_DIR, { recursive: true });

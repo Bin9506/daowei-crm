@@ -57,4 +57,11 @@ jobs:
       - run: node scripts/smoke_perms2.mjs
       - run: node scripts/smoke_contracts.mjs
       - run: node scripts/smoke_design.mjs
+      - run: node scripts/smoke_upload.mjs
+      - run: node scripts/smoke_perms3.mjs
+      - run: node scripts/smoke_finance2.mjs
+      - name: Browser E2E (真实 Chrome 走全流程)
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: node scripts/e2e_browser.mjs
       - run: node scripts/verify_perms.mjs
