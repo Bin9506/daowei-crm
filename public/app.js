@@ -781,7 +781,7 @@ ${isAdminAcc ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;
       <td data-l="直属负责人">${esc(e.manager_name||'—')}</td>
       <td data-l="状态">${e.status==='active'?'在职':e.status==='leave'?'停用':'<span style="color:var(--bad)">离职</span>'}</td>
       <td data-l="账号">${e.has_account?esc(e.username):'<span class="hint">未开通</span>'}</td>
-      <td data-l="角色">${(e.roles||[]).map(k=>esc(S.roles[k]||k)).join('、')||'—'}</td>
+      <td data-l="角色">${(e.roles||[]).map(k=>esc(S.roles[k]||k)).join('、')||'—'}${e.has_account?`<span class="sub">范围：${esc(SCOPE_NAME[e.data_scope]||'仅本人')}${e.data_scope==='users'?`（${(e.scope_user_ids||[]).length} 人）`:''}</span>`:''}</td>
       <td data-l="操作"><span style="display:flex;gap:6px;flex-wrap:wrap">
         <button class="sm" onclick="empEdit(${e.id})">编辑</button>
         <button class="sm" onclick="empAccount(${e.id})">${e.has_account?'账号/角色':'开通账号'}</button>
@@ -2464,6 +2464,9 @@ async function renderWorkbench(){
 
 /* ================= 人事档案 ================= */
 function empList(){ return S.cache.employees||[]; }
+/* 数据范围（规划 17.3）：all 全店 / users 指定人员 / team 所属团队 / dept 所属部门 / self 仅本人 */
+const SCOPE_NAME = { all: '全店', users: '指定人员', team: '所属团队', dept: '所属部门', self: '仅本人' };
+function empScopePick(){ const el=$('#eaUsers'); if(el) el.style.display=$('#eaScope').value==='users'?'block':'none'; }
 async function empEdit(id){
   const e = id ? empList().find(x=>x.id===id) : null;
   const mgrOpts = empList().filter(x=>!e||x.id!==e.id).map(x=>`<option value="${x.id}" ${e&&e.manager_id===x.id?'selected':''}>${esc(x.name)}（${esc(x.employee_no)}）</option>`).join('');
@@ -2489,16 +2492,30 @@ async function empSave(id){
 async function empAccount(id){
   const e = empList().find(x=>x.id===id); if(!e) return;
   const roles = S.rolesMeta||[]; const cur = new Set(e.roles||[]);
+  // 数据范围：指定人员时列出其它在职、已开通账号的人员（/assignees 已排除离职与 admin）
+  const sc = e.data_scope||'self', fixedAll = sc==='all';
+  let people=[]; if(!fixedAll){ try{ people=(await api('/assignees')).rows.filter(x=>x.id!==e.user_id); }catch(err){} }
   openModal(`<div class="mhead"><h3>${e.has_account?'账号与角色':'开通账号'} · ${esc(e.name)}</h3></div>
     ${e.has_account?'':`<label>登录账号 *</label><input id="eaUser" placeholder="拼音，如 zhaoliu" autocapitalize="none">`}
     <label>${e.has_account?'修改密码（留空不改）':'初始密码 *'}</label><input id="eaPw" placeholder="至少 6 位" value="${e.has_account?'':'123456'}">
     <label style="margin-top:10px">系统角色（可多选）</label>
     <div style="display:flex;gap:8px;flex-wrap:wrap">${roles.map(r=>`<label class="tag" style="cursor:pointer"><input type="checkbox" class="eaRole" value="${r.key}" ${cur.has(r.key)?'checked':''} style="width:auto;margin-right:4px">${esc(r.name)}</label>`).join('')}</div>
+    <label style="margin-top:10px">数据范围</label>
+    <select id="eaScope" onchange="empScopePick()" ${fixedAll?'disabled':''}>${fixedAll?'<option>全店（由角色「看全店客户」权限决定）</option>':['self','team','dept','users'].map(k=>`<option value="${k}" ${sc===k?'selected':''}>${SCOPE_NAME[k]}</option>`).join('')}</select>
+    <div class="hint" style="margin-top:4px;line-height:1.6">所属团队 / 部门由角色的「看团队数据」「看部门数据」权限决定；指定人员 = 本人 + 所选人员名下的客户，不再叠加团队 / 部门。</div>
+    <div id="eaUsers" style="display:${sc==='users'?'block':'none'};margin-top:8px;max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">${people.map(x=>`<label class="tag" style="cursor:pointer;max-width:100%"><input type="checkbox" class="eaUser" value="${x.id}" ${(e.scope_user_ids||[]).includes(x.id)?'checked':''} style="width:auto;margin-right:4px">${esc(x.name)}${x.department?` · ${esc(x.department)}`:''}</label>`).join('')||'<span class="hint">没有其它在职人员可选</span>'}</div>
+    </div>
     <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="empAccountSave(${id})">保存</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
 }
 async function empAccountSave(id){
   const e = empList().find(x=>x.id===id); if(!e) return;
   const body = { roles: [...document.querySelectorAll('.eaRole:checked')].map(x=>x.value) };
+  const sel = $('#eaScope');
+  if(sel && !sel.disabled){
+    body.data_scope = sel.value;
+    if(body.data_scope==='users'){ body.scope_user_ids=[...document.querySelectorAll('.eaUser:checked')].map(x=>Number(x.value)); if(!body.scope_user_ids.length){ toast('指定人员范围至少选择一人','bad'); return; } }
+  }
   const pw = $('#eaPw').value; if(pw) body.password = pw;
   if(!e.has_account){ body.username = $('#eaUser').value.trim(); }
   try{ await api('/employees/'+id+'/account',{method:'POST',body:JSON.stringify(body)}); toast('已保存','ok'); closeModal(); viewAdmin($('#view')); }

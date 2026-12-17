@@ -55,6 +55,7 @@ import { timelineRoutes } from "./timeline.js";
 import { scheduleRoutes } from "./schedule.js";
 import { taskRoutes, spawnAutoTasks } from "./tasks.js";
 import { channelRoutes } from "./channels.js";
+import { scopeSqlFor, scopeUserIds, parseScopeUserIds, dataScopeOf } from "./scope.js";
 const nowCN = () => new Date(Date.now() + 8 * 3600e3).toISOString().replace("Z", "+08:00").slice(0, 19) + "+08:00";
 const dayCN = (d = 0) => new Date(Date.now() + 8 * 3600e3 - d * 86400e3).toISOString().slice(0, 10);
 const json = (o, status = 200, headers = {}) => {
@@ -123,7 +124,7 @@ async function auth(req, env) {
   const t = cookie(req, "sid");
   if (!t) return null;
   const u = await one(env,
-    "SELECT u.id,u.username,u.name,u.role,u.must_change FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires_at>? AND u.active=1",
+    "SELECT u.id,u.username,u.name,u.role,u.must_change,u.scope_user_ids FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires_at>? AND u.active=1",
     t, nowCN());
   if (!u) return null;
   const primary = roleOf(u);
@@ -150,9 +151,12 @@ async function auth(req, env) {
     try { const rows = await all(env, "SELECT e.user_id FROM employees e WHERE e.department IS NOT NULL AND e.department<>'' AND e.department=(SELECT department FROM employees WHERE user_id=? AND department IS NOT NULL AND department<>'' LIMIT 1) AND e.status='active' AND e.user_id IS NOT NULL", u.id); dept_ids = [...new Set([u.id, ...rows.map(r => r.user_id).filter(Boolean)])]; }
     catch { dept_ids = [u.id]; }
   }
-  // 合并范围（团队 ∪ 部门），交付/售后模块直接用；两个权限都没有时为空数组，调用方回退仅本人
-  const scope_ids = [...new Set([...(team_ids || []), ...(dept_ids || [])])];
-  return { ...u, role: primary, roles: keys, rank, perms, team_ids, dept_ids, scope_ids, see_all: perms["cust.view_all"] ? 1 : 0, dele: perms["cust.del"] ? 1 : 0 };
+  // 指定人员范围（users.scope_user_ids，JSON 数组）：有值时与团队 / 部门并列，只看本人 + 所选人员
+  const scope_user_ids = parseScopeUserIds(u.scope_user_ids);
+  // 合并范围（团队 ∪ 部门 ∪ 指定人员），交付/售后模块直接用；没有任何范围时为空数组，调用方回退仅本人
+  const scope_ids = scopeUserIds({ id: u.id, perms, team_ids, dept_ids, scope_user_ids }) || [];
+  return { ...u, role: primary, roles: keys, rank, perms, team_ids, dept_ids, scope_ids, scope_user_ids,
+    data_scope: dataScopeOf({ perms, scope_user_ids }), see_all: perms["cust.view_all"] ? 1 : 0, dele: perms["cust.del"] ? 1 : 0 };
 }
 
 async function audit(env, actor, entity, entityId, action, from, to, reason) {
@@ -270,19 +274,14 @@ const isAdmin = (me) => ADMINS.includes(me.role) || !!me?.perms?.["user.manage"]
 // 看全店还是只看自己
 const isSales = (me) => !me?.perms?.["cust.view_all"];
 const can = (me, k) => !!(me?.perms && me.perms[k]);
-/* 数据范围：全店 / 团队（本人 + 直属下属）/ 部门（本人 + 同部门在职员工）/ 仅本人。
- * 范围按员工档案的上级 / 部门关系在 auth() 里算好；scopeIds 返回合并后的 user_id 数组，null 表示无团队/部门权限 */
-const scopeIds = (me) => {
-  const ids = new Set();
-  if (me?.perms?.["data.view_team"] && Array.isArray(me.team_ids)) for (const id of me.team_ids) if (id) ids.add(id);
-  if (me?.perms?.["data.view_dept"] && Array.isArray(me.dept_ids)) for (const id of me.dept_ids) if (id) ids.add(id);
-  return ids.size ? [...ids] : null;
-};
+/* 数据范围：全店 / 指定人员（本人 + users.scope_user_ids）/ 团队（本人 + 直属下属）/ 部门（本人 + 同部门在职员工）/ 仅本人。
+ * 规则在 src/scope.js；团队 / 部门按员工档案的上级 / 部门关系在 auth() 里算好。
+ * scopeIds 返回合并后的 user_id 数组，null 表示无团队 / 部门 / 指定人员范围 */
+const scopeIds = (me) => scopeUserIds(me);
+/* 客户表查询片段：带前导 AND（customers 直接拼在 WHERE 后；带别名的表由调用方 replace 列名） */
 const scope = (me) => {
-  if (me?.perms?.["cust.view_all"]) return { sql: "", args: [] };
-  const ids = scopeIds(me);
-  if (ids && ids.length) return { sql: ` AND owner_id IN (${ids.map(() => "?").join(",")})`, args: [...ids] };
-  return { sql: " AND owner_id=?", args: [me.id] };
+  const sc = scopeSqlFor(me, { col: "owner_id" });
+  return sc.sql ? { sql: " AND " + sc.sql, args: sc.args } : sc;
 };
 /* 字段权限：没有「查看手机号 / 详细地址 / 金额」权限的账号，列表、详情、导出一律打码或置空（后端执行，不只靠前端隐藏） */
 const maskPhone = (p) => { const d = String(p || "").replace(/\D/g, ""); return d.length >= 7 ? d.slice(0, 3) + "****" + d.slice(-4) : (p ? "****" : p); };
@@ -1028,6 +1027,9 @@ async function api(req, env, url) {
       SUM(CASE WHEN pool='正常' AND stage IN ('新增客户','意向客户','方案报价','定金客户','方案深化') AND COALESCE(last_follow_at,created_at)<=? THEN 1 ELSE 0 END) due
       FROM customers${W.w}`, nowCN().replace(/^(\d{4}-\d{2}-\d{2})/, dayCN(Math.max(0, warnDays - 2))), ...W.a);
     const pct = (a, b) => b ? Math.round(a / b * 1000) / 10 : 0;
+    // 金额字段权限：没有 cust.see_amount 时，金额与金额占比一律为 null（计数、人数、转化率不受影响）
+    const seeAmt = can(me, "cust.see_amount");
+    const noMoney = (o, keys) => { if (seeAmt || !o) return o; const r = { ...o }; for (const k of keys) r[k] = null; return r; };
     const chans = R("channels").map(r => ({ ...r, winRate: pct(r.win, r.n), quoteRate: pct(r.quote, r.n) }));
     const dlvByOwner = {};
     // 员工进场次数：新流程的进场都记在交付项目节点上（kind='install'）；旧 deliveries 表仅作兼容
@@ -1114,12 +1116,14 @@ async function api(req, env, url) {
       touch: totTouch, quote: totQuote, dep: totDep, win: totWin,
       touchRate: pct(totTouch, totN), quoteRate: pct(totQuote, totN), depRate: pct(totDep, totN),
       winRate: pct(totWin, totN), winRateValid: pct(totWin, totN - (pools.find(x => x.pool === "无效") || { n: 0 }).n) };
-    return json({ range: { from, to, label: range ? range.label : (from || to ? "自定义" : "全部") }, funnel, pools, amt,
-      contracts: { deal: contractDeal?.deal || 0, n: contractDeal?.n || 0, by_month: contractMonth || [] },
-      design, delivery, issues, cash,
-      byOwner: R("byOwner"), cohort: R("cohort"), warn: warn || {}, chans, people, trend: R("trend"), conv,
-      prev: { deal: prevAmt.deal || 0, n: prevAmt.n || 0, win: prevAmt.win || 0 },
-      yoy: { deal: yoyAmt.deal || 0, n: yoyAmt.n || 0, win: yoyAmt.win || 0, from: yr ? yr.from : "", to: yr ? yr.to : "" },
+    return json({ range: { from, to, label: range ? range.label : (from || to ? "自定义" : "全部") }, funnel, pools, amt: noMoney(amt, ["quote", "deal", "paid"]),
+      contracts: noMoney({ deal: contractDeal?.deal || 0, n: contractDeal?.n || 0, by_month: (contractMonth || []).map(r => noMoney(r, ["deal"])) }, ["deal"]),
+      design, delivery, issues, cash: noMoney(cash, ["paid_in_range", "refund_in_range", "net"]),
+      byOwner: R("byOwner").map(r => noMoney(r, ["quote", "deal", "paid"])), cohort: R("cohort"), warn: warn || {},
+      chans: chans.map(r => noMoney(r, ["deal", "dealContract"])),
+      people: people.map(r => noMoney(r, ["paid", "unpaid", "deal", "dealContract", "collectRate"])), trend: R("trend"), conv,
+      prev: noMoney({ deal: prevAmt.deal || 0, n: prevAmt.n || 0, win: prevAmt.win || 0 }, ["deal"]),
+      yoy: noMoney({ deal: yoyAmt.deal || 0, n: yoyAmt.n || 0, win: yoyAmt.win || 0, from: yr ? yr.from : "", to: yr ? yr.to : "" }, ["deal"]),
       stages: STAGES, channels: await loadChannels(env) });
   }
 

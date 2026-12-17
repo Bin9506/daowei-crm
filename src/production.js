@@ -6,6 +6,7 @@
 // 数据范围：没有 project.view_all（或 issue.view_all）的人，只能看自己负责/参与的项目，
 //          或客户负责人是自己（含团队/部门范围 me.scope_ids）的项目下的记录。
 import { loadProject } from "./projects.js";
+import { scopeUserIds } from "./scope.js";
 
 const ORDER_STATUS = ["pending", "ordered", "producing", "shipped", "partial", "arrived", "exception", "done"];
 const ORDER_NAME = { pending: "待下单", ordered: "已下单", producing: "生产中", shipped: "已发货", partial: "部分到货", arrived: "已到货", exception: "异常", done: "已完成" };
@@ -37,7 +38,7 @@ const todayCN = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 1
 export async function productionRoutes(ctx) {
   const { env, url, p, m, me, body, can, bad, json, audit, nowCN, all, one, run } = ctx;
 
-  const idsOf = (u) => (Array.isArray(u?.scope_ids) && u.scope_ids.length ? u.scope_ids : [u.id]);
+  const idsOf = (u) => scopeUserIds(u) || [u.id];   // 全店 / 指定人员 / 团队 / 部门 → user_id 列表（含本人），见 src/scope.js
   // 查询须 JOIN projects p / customers c；别名固定
   const scopeSql = () => {
     if (can(me, "project.view_all") || can(me, "issue.view_all")) return { sql: "", args: [] };
