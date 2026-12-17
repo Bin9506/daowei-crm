@@ -95,7 +95,8 @@ export async function issueRoutes(ctx) {
     const qs = url.searchParams;
     const viewAll = can(me, "issue.view_all");
     const where = ["1=1"], args = [];
-    if (!viewAll) { where.push("(i.assignee_id=? OR i.helper_id=? OR i.created_by=?)"); args.push(me.id, me.id, me.id); }
+    const ids = (Array.isArray(me.scope_ids) && me.scope_ids.length) ? me.scope_ids : [me.id];
+    if (!viewAll) { const ph = ids.map(() => "?").join(","); where.push(`(i.assignee_id=? OR i.helper_id=? OR i.created_by=? OR i.project_id IN (SELECT id FROM projects WHERE owner_id IN (${ph}) OR customer_id IN (SELECT id FROM customers WHERE owner_id IN (${ph}))))`); args.push(me.id, me.id, me.id, ...ids, ...ids); }
     const scope = qs.get("scope") || "";
     if (scope === "mine") { where.push("(i.assignee_id=? OR i.helper_id=? OR i.created_by=?)"); args.push(me.id, me.id, me.id); }
     const status = qs.get("status") || "";
@@ -119,7 +120,8 @@ export async function issueRoutes(ctx) {
     const total = (await q(DB, `SELECT COUNT(*) n FROM issues i JOIN projects p ON p.id=i.project_id JOIN customers c ON c.id=p.customer_id WHERE ${W}`, ...args).first())?.n || 0;
     const rows = (await q(DB, `SELECT i.id,i.project_id,i.type,i.descr,i.part,i.qty,i.status,i.due_at,i.assignee_id,i.helper_id,i.created_by,i.result,i.created_at,i.closed_at,
         p.name project_name, c.name cname, c.id customer_id,
-        ua.name assignee_name, uh.name helper_name, uc.name created_name
+        ua.name assignee_name, uh.name helper_name, uc.name created_name,
+        (SELECT e.position FROM employees e WHERE e.user_id=i.assignee_id LIMIT 1) assignee_position
       FROM issues i JOIN projects p ON p.id=i.project_id JOIN customers c ON c.id=p.customer_id
       LEFT JOIN users ua ON ua.id=i.assignee_id LEFT JOIN users uh ON uh.id=i.helper_id LEFT JOIN users uc ON uc.id=i.created_by
       WHERE ${W} ORDER BY CASE WHEN i.status='closed' THEN 1 ELSE 0 END, i.due_at IS NULL, i.due_at, i.id DESC LIMIT ? OFFSET ?`, ...args, limit, page * limit).all()).results || [];
@@ -184,13 +186,14 @@ export async function issueRoutes(ctx) {
   if (!act && m === "GET") {
     const { i, pr, miss } = await loadIssue(env, me, id, can);
     if (miss) return bad(miss, 404);
-    const [u, cb, hb] = await Promise.all([
+    const [u, cb, hb, aps] = await Promise.all([
       i.assignee_id ? q(DB, "SELECT name FROM users WHERE id=?", i.assignee_id).first() : null,
       q(DB, "SELECT name FROM users WHERE id=?", i.created_by).first(),
       i.helper_id ? q(DB, "SELECT name FROM users WHERE id=?", i.helper_id).first() : null,
+      i.assignee_id ? q(DB, "SELECT position FROM employees WHERE user_id=? LIMIT 1", i.assignee_id).first() : null,
     ]);
     const logs = (await q(DB, "SELECT * FROM issue_logs WHERE issue_id=? ORDER BY id", id).all()).results;
-    return json({ issue: { ...i, assignee_name: u?.name || null, created_name: cb?.name || null, helper_name: hb?.name || null, project_name: pr.name, cname: pr.cname }, logs });
+    return json({ issue: { ...i, assignee_name: u?.name || null, assignee_position: aps?.position || null, created_name: cb?.name || null, helper_name: hb?.name || null, project_name: pr.name, cname: pr.cname }, logs });
   }
 
   const { i, pr, miss } = await loadIssue(env, me, id, can);

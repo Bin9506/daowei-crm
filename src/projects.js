@@ -87,7 +87,8 @@ export async function loadProject(env, me, id, can) {
     LEFT JOIN users cb ON cb.id=p.created_by
     WHERE p.id=?`).bind(id).first();
   if (!p) return null;
-  let visible = can(me, "project.view_all") || can(me, "issue.view_all") || p.owner_id === me.id || p.assignee_id === me.id || p.cowner === me.id || p.created_by === me.id;
+  const ids = (Array.isArray(me.scope_ids) && me.scope_ids.length) ? me.scope_ids : [me.id];
+  let visible = can(me, "project.view_all") || can(me, "issue.view_all") || p.owner_id === me.id || p.assignee_id === me.id || p.cowner === me.id || p.created_by === me.id || ids.includes(p.owner_id) || ids.includes(p.cowner);
   if (!visible) {
     // 问题单的参与人（责任人 / 提报人）也能看所属项目（如后端处理到货/补件工单）
     const part = await env.DB.prepare("SELECT 1 FROM issues WHERE project_id=? AND (assignee_id=? OR created_by=?) LIMIT 1").bind(id, me.id, me.id).first();
@@ -133,7 +134,8 @@ export async function projectRoutes(ctx) {
     const kw = (url.searchParams.get("q") || "").trim();
     const wf = await workflow(env);
     const where = ["p.status='active'"], args = [];
-    if (scope === "mine") { where.push("(p.owner_id=? OR p.assignee_id=? OR p.created_by=? OR c.owner_id=?)"); args.push(me.id, me.id, me.id, me.id); }
+    const ids = (Array.isArray(me.scope_ids) && me.scope_ids.length) ? me.scope_ids : [me.id];
+    if (scope === "mine") { const ph = ids.map(() => "?").join(","); where.push(`(p.owner_id IN (${ph}) OR p.assignee_id IN (${ph}) OR p.created_by IN (${ph}) OR c.owner_id IN (${ph}))`); args.push(...ids, ...ids, ...ids, ...ids); }
     else if (!can(me, "project.view_all")) return bad("当前角色不能查看全部交付项目", 403);
     if (stage) { where.push("p.stage=?"); args.push(stage); }
     if (owner) { where.push("p.owner_id=?"); args.push(owner); }
@@ -213,8 +215,7 @@ export async function projectRoutes(ctx) {
       q("SELECT * FROM acceptances WHERE project_id=? ORDER BY id DESC", pr.id).all(),
       q("SELECT * FROM project_handovers WHERE project_id=? ORDER BY id DESC", pr.id).all(),
     ]);
-    const stageChecklist = checklistFor(pr.stage); const nextStage = wf.stages[idxOf(wf, pr.stage) + 1] || null;
-    // 各阶段起止（由节点时间派生）：进入时间=该阶段起始节点时间，结束时间=下一阶段节点时间
+    // 各阶段起止：按阶段节点（推进/更正）推算每段开始、离开时间；最后一段为当前进行中
     const ascNodes = (nodes.results || []).slice().reverse();
     let curKey = wf.stages[0]?.key, curStart = pr.created_at, curActor = null;
     const stageTimes = [];
@@ -226,6 +227,8 @@ export async function projectRoutes(ctx) {
     }
     if (curKey) stageTimes.push({ stage_key: curKey, started_at: curStart, ended_at: null, actor_name: curActor });
     for (const st of stageTimes) st.stage_name = stageName(wf, st.stage_key);
+
+    const stageChecklist = checklistFor(pr.stage); const nextStage = wf.stages[idxOf(wf, pr.stage) + 1] || null;
     return json({ project: { ...pr, stage_name: stageName(wf, pr.stage), stage_index: idxOf(wf, pr.stage) }, workflow: wf, stage_checklist: stageChecklist, require_handover: stageChecklist.length > 0 && !!nextStage,
       stage_times: stageTimes,
       nodes: nodes.results || [], attachments: atts.results || [], issues: issues.results || [], acceptances: accepts.results || [],
@@ -248,6 +251,12 @@ export async function projectRoutes(ctx) {
       VALUES(?,?,?,?,?,?,?,?,?,?)`, pr.id, String(b.at || "").slice(0, 10) || now.slice(0, 10), String(b.confirmed_by || "").trim().slice(0, 40) || null,
       result, hasLegacy, legacyNote || null, String(b.photo_key || "").trim() || null, me.id, me.name, now).run();
     await audit(env, me, "project", pr.id, "acceptance", "", result, legacyNote);
+    try { const { spawnAutoTasks } = await import("./tasks.js");
+      const cu = await q("SELECT owner_id,name FROM customers WHERE id=?", pr.customer_id).first();
+      const tdb = { all: async (sql, ...a) => (await q(sql, ...a).all()).results, one: (sql, ...a) => q(sql, ...a).first(), run: (sql, ...a) => q(sql, ...a).run() };
+      await spawnAutoTasks(tdb, "acceptance_done", { owner_id: (cu && cu.owner_id) || me.id, customer_id: pr.customer_id, project_id: pr.id, created_by: me.id,
+        note: `客户「${cu ? cu.name : ""}」已验收（${result}），请检查尾款` }, now);
+    } catch (e) { }
     try { const { emitEvent } = await import("./messaging.js");
       await emitEvent(env, { entity: "project", entity_id: pr.id, project_id: pr.id, customer_id: pr.customer_id,
         actor_id: me.id, actor_name: me.name, actor_role: me.role, action: "acceptance",
@@ -335,11 +344,10 @@ export async function projectRoutes(ctx) {
     if (ti < 0) return bad("目标阶段不存在");
     if (ti === from) return bad("项目已经在这个阶段");
     const forward = ti === from + 1;
-    // 需要岗位交接的阶段：有「推进阶段」权限即可直接推进（销售安排到方案/深化不再卡在接收人确认）；
-    // 无推进权限者仍需先完成交接确认，或由有「更正」权限者填写原因推进
+    // 需要岗位交接的阶段：普通前进必须先有待确认/已确认交接；有「更正」权限者可跳过（须原因+审计）
     if (forward && HANDOVER_CHECKLISTS[pr.stage]) {
       const hoOk = await q("SELECT 1 x FROM project_handovers WHERE project_id=? AND from_stage=? AND to_stage=? AND status='confirmed' LIMIT 1", pr.id, pr.stage, to).first();
-      if (!hoOk && !can(me, "project.advance")) {
+      if (!hoOk) {
         if (!can(me, "project.correct")) return bad("该阶段需要先发起并完成交接（接收人确认）后才能推进；或由有「更正」权限的人填写原因直接推进");
         if (!String(b.reason || "").trim()) return bad("跳过交接直接推进必须填写原因");
       }

@@ -37,7 +37,7 @@ function issueListHtml(d){
     ${list.map(i => { const btns = isActions(i); return `<div class="tl-item" style="cursor:pointer" onclick="isOpen(${i.id})">
       <div class="th"><span class="tag acc">${esc(i.type)}</span><span class="tag ${isStCls(i.status)}">${IS_STATUS[i.status]||esc(i.status)}</span>${isDueTag(i)}</div>
       <p class="tc">${esc(i.descr)}${(i.part||i.qty)?` <span class="hint">${esc(i.part||'')}${i.qty?' × '+esc(i.qty):''}</span>`:''}</p>
-      <div class="tn" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span>责任人 ${esc(i.assignee_name||'待派单')}</span> <span>协同 ${esc(i.helper_name||"—")}</span>
+      <div class="tn" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span>责任人 ${esc(i.assignee_name||'待派单')}${i.assignee_position?` <span class="hint">${esc(i.assignee_position)}</span>`:''}</span> <span>协同 ${esc(i.helper_name||"—")}</span>
         <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap" onclick="event.stopPropagation()">${btns}</span></div>
     </div>`; }).join('') || emptyBox('没有问题单，一切顺利')}
   </div>`;
@@ -73,7 +73,7 @@ async function isOpen(id){
       <p style="margin:0;font-size:14px;line-height:1.65;white-space:pre-wrap;word-break:break-word">${esc(i.descr)}</p>
       ${(i.part||i.qty)?`<p class="hint" style="margin:4px 0 0">部位 ${esc(i.part||'—')} · 数量 ${esc(i.qty||'—')}</p>`:''}
       <div class="kv" style="margin-top:12px">
-        <div class="k"><label>责任人</label><b>${esc(i.assignee_name||'待派单')}</b></div>
+        <div class="k"><label>责任人</label><b>${esc(i.assignee_name||'待派单')}${i.assignee_position?` <span class="hint">${esc(i.assignee_position)}</span>`:''}</b></div>
         <div class="k"><label>协同人</label><b>${esc(i.helper_name||'无')}</b></div>
         <div class="k"><label>提报人</label><b>${esc(i.created_name||'—')}</b></div>
         <div class="k"><label>提报时间</label><b>${dt(i.created_at)||'—'}</b></div>

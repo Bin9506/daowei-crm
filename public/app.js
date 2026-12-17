@@ -2,6 +2,14 @@ const TABS = [['home','工作台'],['list','客户'],['proj','订单交付'],['i
 const NAV = [['业务',['home','list','proj','issues','warn']],['分析',['stats']],['财务',['finance']],['系统',['admin']]];
 const POOLTAG = {'正常':'','待跟进':'s2','蓄水池':'s1','无效':'s4'};
 const poolTag = p => POOLTAG[p] || '';
+/* 图表/状态色统一从设计变量取（门店换主题色时图表跟着变）；JS 里不再散落写死的色值 */
+const cssVar = (k, fb) => (getComputedStyle(document.body).getPropertyValue(k).trim() || fb);
+const C = {
+  get pri(){ return cssVar('--acc', '#2563EB'); }, get ok(){ return cssVar('--ok', '#16A34A'); }, get warn(){ return cssVar('--warn', '#F59E0B'); }, get bad(){ return cssVar('--bad', '#DC2626'); },
+  get violet(){ return cssVar('--cat-violet', '#7A2FD6'); },
+  get priSoft(){ return cssVar('--acc-soft', '#EAF1FE'); }, get okSoft(){ return cssVar('--ok-soft', '#EAF7EE'); }, get warnSoft(){ return cssVar('--warn-soft', '#FFF6E5'); },
+  get badSoft(){ return cssVar('--bad-soft', '#FEEEEE'); }, get violetSoft(){ return cssVar('--cat-violet-soft', '#F3E9FF'); },
+};
 
 const phead = (t, sub, right) => `<div class="phead"><div><h1>${t}</h1>${sub?`<p>${sub}</p>`:''}</div>${right?`<div class="pact">${right}</div>`:''}</div>`;
 const viewSwitch = (cur)=>`<div class="seg"><button class="${cur==='list'?'pri':''}" onclick="go('list')">列表</button><button class="${cur==='board'?'pri':''}" onclick="go('board')">看板</button></div>`;
@@ -17,22 +25,25 @@ function buildNav(){
     const items = tabs.filter(([k])=>ks.includes(k));
     if(!items.length) return '';
     return `<div class="navsec">${sec}</div>` + items.map(([k,n])=>
-      `<button class="${act===k?'on':''}" onclick="go('${k}')">${ico(k)}<span>${n}</span>${badge(k)}</button>`).join('');
+      `<button class="${act===k?'on':''}" onclick="go('${k}')" title="${n}">${ico(k)}<span>${n}</span>${badge(k)}</button>`).join('');
   }).join('');
   const bn = $('#bnav');
   if(bn){
     const primary = tabs.length > 4 ? tabs.slice(0, 4) : tabs;
     const rest = tabs.length > 4 ? tabs.slice(4) : [];
-    bn.innerHTML = primary.map(([k,n])=>`<button class="${act===k?'on':''}" onclick="go('${k}')">${ico(k)}<span>${n}</span>${badge(k)}</button>`).join('')
+    bn.innerHTML = primary.map(([k,n])=>`<button class="${act===k?'on':''}" onclick="go('${k}')" title="${n}">${ico(k)}<span>${n}</span>${badge(k)}</button>`).join('')
       + (rest.length ? `<button class="${rest.some(([k])=>k===act)?'on':''}" onclick="openMoreNav()">${ico('admin')}<span>更多</span></button>` : '');
   }
   const fab = $('#fab'); if(fab) fab.style.display = hasPerm('cust.create') ? '' : 'none';
+  // 顶栏「新客户」与客户搜索只对能进客户列表的岗位显示（人事等非业务岗位隐藏）
+  const nb = $('#btnNew'); if(nb) nb.style.display = hasPerm('cust.create') ? '' : 'none';
+  const ts = document.querySelector('.tsearch'); if(ts) ts.style.display = navTabs().some(t=>t[0]==='list') ? '' : 'none';
 }
-function go(t){ S.tab=t; buildNav(); render(); window.scrollTo(0,0); }
+function go(t){ const ok=[...navTabs().map(x=>x[0]),'board']; if(!ok.includes(t)) t='home'; S.tab=t; buildNav(); render(); window.scrollTo(0,0); }
 
 async function viewHome(v){
   let d = S.dash;
-  if(!d) v.innerHTML='<p class="hint">加载中…</p>';
+  if(!d) v.innerHTML=loadingBox();
   try{ if(!d) d = await api('/dashboard'); }
   catch(e){
     d = await api('/customers').then(()=>({today:'',mine:0,goal:0,todoDue:[],overdue:[],staleQuote:[],receivable:[],trend:[],rank:[],stageDist:[],poolDist:[],flow:[],month:{},cash:{},installs:0}))
@@ -42,9 +53,10 @@ async function viewHome(v){
   const today = d.today || '';
   const week = ['日','一','二','三','四','五','六'][new Date().getDay()];
   const mine = d.mine || 0, goal = d.goal || 0;
-  const isBoss = ['owner','admin','gm','chairman'].includes(S.me.role) || hasPerm('cust.view_all');
+  // 数据范围由权限决定（能否看全店）；工作台模板由角色/模板决定（HOME_RECIPE），两者不再混用
+  const seeAll = hasPerm('cust.view_all');
   // 看全店的角色才显示客户大图表；岗位员工（销售/方案/深化/后端/交付等）只看自己的待办
-  const showCharts = isBoss && S.cache.chartsOpen === true;
+  const showCharts = seeAll && S.cache.chartsOpen === true;
 
   const od = d.overdue || [], td = d.todoDue || [];
   const STG = S.stages || [];
@@ -110,11 +122,11 @@ async function viewHome(v){
   const areaD = P.length ? `M${P[0][0].toFixed(1)},${(PT+ih).toFixed(1)} ` + P.map(p=>`L${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ') + ` L${P[P.length-1][0].toFixed(1)},${(PT+ih).toFixed(1)} Z` : '';
   const gx = tr.length>1 ? Math.ceil(tr.length/6) : 1;
   const trSvg = tr.length ? `<svg class="tsvg" viewBox="0 0 ${TW} ${TH}" role="img">
-    <defs><linearGradient id="hg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f6bff" stop-opacity=".26"/><stop offset="1" stop-color="#2f6bff" stop-opacity="0"/></linearGradient></defs>
+    <defs><linearGradient id="hg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${C.pri}" stop-opacity=".26"/><stop offset="1" stop-color="${C.pri}" stop-opacity="0"/></linearGradient></defs>
     ${[0,.5,1].map(f=>{ const y = PT + ih*f; return `<line class="gl" x1="${PL}" y1="${y}" x2="${TW-PR}" y2="${y}"></line><text class="ax" x="${PL-6}" y="${y+3.5}" text-anchor="end">${Math.round(trMax*(1-f))}</text>`; }).join('')}
     <path d="${areaD}" fill="url(#hg1)"></path>
-    <polyline points="${line}" fill="none" stroke="#2f6bff" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"></polyline>
-    ${P.map((p,k)=>`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${k===P.length-1?4.2:2.6}" fill="${k===P.length-1?'#0c9d3f':'#fff'}" stroke="${k===P.length-1?'#0c9d3f':'#2f6bff'}" stroke-width="2"><title>${esc(tr[k].ym||'')}：${tr[k].n} 户</title></circle>`).join('')}
+    <polyline points="${line}" fill="none" stroke="${C.pri}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"></polyline>
+    ${P.map((p,k)=>`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${k===P.length-1?4.2:2.6}" fill="${k===P.length-1?C.ok:'#fff'}" stroke="${k===P.length-1?C.ok:C.pri}" stroke-width="2"><title>${esc(tr[k].ym||'')}：${tr[k].n} 户</title></circle>`).join('')}
     ${P.map((p,k)=> (k%gx===0||k===P.length-1) ? `<text class="ax" x="${p[0].toFixed(1)}" y="${TH-8}" text-anchor="middle">${esc((tr[k].ym||'').slice(5))}月</text>` : '').join('')}
     <text class="vl" x="${(P[P.length-1][0]-2).toFixed(1)}" y="${(P[P.length-1][1]-10).toFixed(1)}" text-anchor="end">${tr[tr.length-1].n}</text>
   </svg>` : '<p class="hint">暂无趋势数据</p>';
@@ -147,34 +159,35 @@ async function viewHome(v){
       <button class="sm" onclick="go('warn')">看蓄水池</button></div>`;
   }
 
+  const custVisible = navTabs().some(t=>t[0]==='list');   // 人事等非业务岗位不显示客户跟进提醒
   v.innerHTML = `
   <div class="hello">
     <div><h1>${greet()}，${esc(S.me.name)}</h1>
-      <p>${esc(today)} 星期${week} · 今天有 <b style="color:var(--acc)">${td.length}</b> 位客户要跟进${od.length?`，<b style="color:var(--bad)">${od.length}</b> 位已逾期`:''}</p></div>
+      <p>${custVisible ? `${esc(today)} 星期${week} · 今天有 <b style="color:var(--acc)">${td.length}</b> 位客户要跟进${od.length?`，<b style="color:var(--bad)">${od.length}</b> 位已逾期`:''}` : `${esc(today)} 星期${week} · 员工档案、账号与权限的变动会在这里提醒`}</p></div>
   </div>
-  ${nx}
+  ${custVisible ? nx : ''}
 
   <div class="kpis">
-    ${kpiCard(td.length, '今日待跟进', KIC.users, '#2f6bff', '#eef4ff')}
-    ${kpiCard(od.length, '已逾期未跟进', KIC.warn, '#dc3227', '#fff0ee')}
-    ${kpiCard(mine, '本月新增客户', KIC.quote, '#7a2fd6', '#f3e9ff')}
-    ${kpiCard('¥'+money(recv), '待收款', KIC.cash, '#d97706', '#fff5e6')}
+    ${kpiCard(td.length, '今日待跟进', KIC.users, C.pri, C.priSoft)}
+    ${kpiCard(od.length, '已逾期未跟进', KIC.warn, C.bad, C.badSoft)}
+    ${kpiCard(mine, '本月新增客户', KIC.quote, C.violet, C.violetSoft)}
+    ${kpiCard('¥'+money(recv), '待收款', KIC.cash, C.warn, C.warnSoft)}
   </div>
 
   <div class="card hm-ov">
-    <h3>客户概况 <span class="hint" style="font-weight:400">当前阶段状态 · ${isBoss?'全店':'我的客户'}（不限时间）</span></h3>
+    <h3>客户概况 <span class="hint" style="font-weight:400">当前阶段状态 · ${seeAll?'全店':'我的客户'}（不限时间）</span></h3>
     <div class="hm-ovg">
-      <div class="donut hm-goal">${ring(goalPct, goal?'#2f6bff':'#c9cdd4', goalPct+'%', '目标达成')}
-        <div class="ds">${goal ? `已成交 <em>¥${money(myDeal)}</em><br>目标 ¥${money(goal)}${goalPct>=100?' · 已达成 🎉':''}` : '还没设目标，去 管理 → 系统设置 填'}</div></div>
+      <div class="donut hm-goal">${ring(goalPct, goal?C.pri:'#c9cdd4', goalPct+'%', '目标达成')}
+        <div class="ds">${goal ? `已成交 <em>¥${money(myDeal)}</em><br>目标 ¥${money(goal)}${goalPct>=100?' · 已达成 🎉':''}` : ((hasPerm('role.manage')||hasPerm('user.manage')) ? '还没设目标，去 管理 → 系统设置 填' : '还没设目标')}</div></div>
       <div class="donuts hm-3">
-        ${donut(pc(cash.paid||0, cash.deal||0), '#0c9d3f', '收款进度', `已收 <em>¥${money(cash.paid||0)}</em><br>合同 ¥${money(cash.deal||0)}`)}
-        ${donut(pc(wonC, totalC), '#7a2fd6', '成交转化率', `成交 <em>${wonC}</em> / 全部 ${totalC} 户`)}
-        ${donut(pc(validC, totalC), '#d97706', '有效客户', `有效 <em>${validC}</em> / 全部 ${totalC} 户`)}
+        ${donut(pc(cash.paid||0, cash.deal||0), C.ok, '收款进度', `已收 <em>¥${money(cash.paid||0)}</em><br>合同 ¥${money(cash.deal||0)}`)}
+        ${donut(pc(wonC, totalC), C.violet, '成交转化率', `成交 <em>${wonC}</em> / 全部 ${totalC} 户`)}
+        ${donut(pc(validC, totalC), C.warn, '有效客户', `有效 <em>${validC}</em> / 全部 ${totalC} 户`)}
       </div>
     </div>
     <div class="chips">
       <span class="chip">近 7 天进场 <b>${d.installs||0}</b> 次</span>
-      <span class="chip">近 14 天跟进 <b>${fTotal}</b> 条${fDelta?` <em style="font-style:normal;font-weight:700;color:${last7>=prev7?'#0c9d3f':'#dc3227'}">${fDelta}</em>`:''}</span>
+      <span class="chip">近 14 天跟进 <b>${fTotal}</b> 条${fDelta?` <em style="font-style:normal;font-weight:700;color:${last7>=prev7?C.ok:C.bad}">${fDelta}</em>`:''}</span>
       <span class="chip">本月成交 <b>${mWin}</b> 户</span>
       <span class="chip">蓄水池 <b>${pdm['蓄水池']||0}</b> 户</span>
       <span class="chip">已逾期 <b style="color:#dc3227">${od.length}</b> 位</span>
@@ -197,7 +210,7 @@ async function viewHome(v){
         <span>还差 <em>¥${money(c.deal_amount-c.paid_amount)}</em></span></div>`, GO_LIST_FOLLOW)}</div>
   </div>
 
-  ${isBoss ? `<div style="margin-top:12px;display:flex;justify-content:flex-end"><button class="sm ghost" onclick="S.cache.chartsOpen=S.cache.chartsOpen!==true;viewHome(\$('#view'))">${S.cache.chartsOpen?'收起数据图表':'展开数据图表'}</button></div>` : ''}
+  ${seeAll ? `<div style="margin-top:12px;display:flex;justify-content:flex-end"><button class="sm ghost" onclick="S.cache.chartsOpen=S.cache.chartsOpen!==true;viewHome(\$('#view'))">${S.cache.chartsOpen?'收起数据图表':'展开数据图表'}</button></div>` : ''}
   ${showCharts ? `<div class="two" style="margin-top:12px">
     <div class="card"><h3>客户阶段分布 <span class="hint" style="font-weight:400">共 ${totalC} 户 · 从新增到结案</span></h3>
       <div class="sbar">${sbar}</div>
@@ -215,17 +228,18 @@ async function viewHome(v){
   const showCust = ['cust.view_all','cust.create','cust.edit','fu.other','cust.assign','cust.pool','cust.phone','cust.claim'].some(k=>hasPerm(k));
   if(!showCust){ v.querySelectorAll('.kpis,.hm-ov,.todo-grid').forEach(e=>e.remove()); }
   // 老板首页：订单实时动态（有本店视图权限者可见），12 秒轮询增量
-  if(isBoss){
+  if(seeAll){
     const feedWrap=document.createElement('div'); feedWrap.innerHTML=renderFeedCard();
     const kp=v.querySelector('.kpis'); if(kp&&kp.nextSibling) v.insertBefore(feedWrap,kp.nextSibling); else v.appendChild(feedWrap);
     FEED_SINCE=0; startFeed();
   } else stopFeed();
   // 我的待办（异步补充，所有角色可见）
+  if((S.template || S.me.role) === 'hr') renderHrHome(v);
   renderWorkbench().then(html=>{ if(html && S.tab==='home'){ const wrap=document.createElement('div'); wrap.innerHTML=html; const kp=v.querySelector('.kpis'); if(kp&&kp.nextSibling) v.insertBefore(wrap,kp.nextSibling); else v.appendChild(wrap); } }).catch(()=>{});
 }
 
 async function viewBoard(v){
-  v.innerHTML='<p class="hint">加载中…</p>';
+  v.innerHTML=loadingBox();
   const r = await api('/customers');
   const rows = r.rows.filter(x=>x.pool!=='无效');
   S.cache.boardRows = rows;
@@ -270,15 +284,105 @@ async function viewBoard(v){
   v.innerHTML=h;
 }
 
+/* ---------- 客户列表：常用筛选 / 自定义列（localStorage 按账号隔离） ---------- */
+const LIST_COLS = ['小区/户型','渠道','阶段','方案','深化','意向','负责人','报价','下次跟进'];
+const LS_FILTERS = () => 'kf_filters_' + ((S.me && S.me.id) || '');
+const LS_COLS = () => 'kf_cols_' + ((S.me && S.me.id) || '');
+function savedFilters(){
+  try{ const a = JSON.parse(localStorage.getItem(LS_FILTERS()) || '[]'); return Array.isArray(a) ? a.filter(x => x && x.name) : []; }
+  catch(e){ return []; }
+}
+function writeSavedFilters(list){ try{ localStorage.setItem(LS_FILTERS(), JSON.stringify(list)); }catch(e){} }
+function savedFilterOptions(cur){
+  return '<option value="">常用筛选…</option>' + savedFilters().map((x,i)=>
+    `<option value="${i}" ${x.name===cur?'selected':''}>${esc(x.name)}</option>`).join('');
+}
+function syncSavedFilterBar(){
+  const s = $('#lfSaved'), b = $('#lfDelBtn');
+  if(s) s.innerHTML = savedFilterOptions(S.cache.listFilterName || '');
+  if(b) b.disabled = !s || !s.value;
+}
+function openSaveFilter(){
+  const d = new Date(), p = n => String(n).padStart(2,'0');
+  const def = `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  openModal(`<div class="mhead"><h3>保存常用筛选</h3></div>
+  <label>名称</label><input id="sfName" value="${esc(def)}" onkeydown="if(event.key==='Enter')saveFilterGo()">
+  <p class="hint" style="margin:6px 0 0">保存当前的筛选与排序条件，之后可从「常用筛选」下拉一键套用。</p>
+  <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="saveFilterGo()">保存</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
+  const el = $('#sfName'); if(el){ el.focus(); el.select(); }
+}
+function saveFilterGo(){
+  const el = $('#sfName'), name = ((el && el.value) || '').trim();
+  if(!name){ toast('请填写筛选名称', 'warn'); return; }
+  const list = savedFilters();
+  const i = list.findIndex(x => x.name === name);
+  const item = { name, filter: JSON.parse(JSON.stringify(S.cache.listFilter || {})) };
+  if(i >= 0) list[i] = item; else list.push(item);
+  writeSavedFilters(list);
+  S.cache.listFilterName = name;
+  closeModal();
+  toast(i >= 0 ? '已覆盖「'+name+'」' : '已保存「'+name+'」', 'ok');
+  syncSavedFilterBar();
+}
+function applySavedFilter(v){
+  const it = v === '' ? null : savedFilters()[Number(v)];
+  if(!it){ syncSavedFilterBar(); return; }
+  S.cache.listFilter = JSON.parse(JSON.stringify(it.filter || {}));
+  S.cache.listFilterName = it.name;
+  if(S.tab === 'list') viewList($('#view'));
+}
+function delSavedFilter(){
+  const s = $('#lfSaved'), v = s ? s.value : '';
+  const list = savedFilters(), it = list[Number(v)];
+  if(!v || !it){ toast('请先选择要删除的常用筛选', 'warn'); return; }
+  const name = it.name;
+  list.splice(Number(v), 1);
+  writeSavedFilters(list);
+  if(S.cache.listFilterName === name) S.cache.listFilterName = '';
+  syncSavedFilterBar();
+  toast('已删除「'+name+'」', 'ok');
+}
+function hiddenCols(){
+  try{
+    const a = JSON.parse(localStorage.getItem(LS_COLS()) || '[]');
+    return Array.isArray(a) ? a.filter(x => LIST_COLS.includes(x)) : [];
+  }catch(e){ return []; }
+}
+function writeHiddenCols(list){ try{ localStorage.setItem(LS_COLS(), JSON.stringify(list)); }catch(e){} }
+function applyColVis(){
+  const t = document.querySelector('#listBody table'); if(!t) return;
+  const h = hiddenCols();
+  t.querySelectorAll('th[data-l],td[data-l]').forEach(el=>{
+    el.style.display = h.includes(el.getAttribute('data-l')) ? 'none' : '';
+  });
+}
+function openColPicker(){
+  const h = hiddenCols();
+  openModal(`<div class="mhead"><h3>自定义显示列</h3></div>
+  <div class="colpick">${LIST_COLS.map((c,i)=>`<label class="ck"><input type="checkbox" ${h.includes(c)?'':'checked'} onchange="toggleCol(${i},this.checked)"><span>${esc(c)}</span></label>`).join('')}</div>
+  <p class="hint" style="margin:8px 0 0">取消勾选即隐藏该列，改动立即生效并自动保存；「客户」列始终显示。</p>
+  <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="closeModal()">完成</button></div>`);
+}
+function toggleCol(i,on){
+  const c = LIST_COLS[i]; if(!c) return;
+  let h = hiddenCols();
+  if(on) h = h.filter(x => x !== c);
+  else if(!h.includes(c)) h.push(c);
+  writeHiddenCols(h);
+  applyColVis();
+}
+
 async function viewList(v){
   const f = S.cache.listFilter || (S.cache.listFilter={});
-  if(!S.cache.owners){ try{ S.cache.owners=(await api('/owners')).rows||[]; }catch(e){ S.cache.owners=[]; } }
-  const owners = S.cache.owners;
+  // 当前筛选与已套用的常用筛选不一致时（如全局搜索改了条件），下拉不再冒充该筛选
+  if(S.cache.listFilterName){
+    const it = savedFilters().find(x => x.name === S.cache.listFilterName);
+    if(!it || JSON.stringify(it.filter||{}) !== JSON.stringify(f)) S.cache.listFilterName = '';
+  }
   const qs = new URLSearchParams(Object.entries(f).filter(([,x])=>x)).toString();
   v.innerHTML=phead('客户', null, viewSwitch('list')) + `<div class="card">
     <div class="filters">
       <div class="fw"><input id="lfq" placeholder="搜姓名 / 电话 / 小区" value="${esc(f.q||'')}" oninput="setF('q',this.value)"></div>
-      <select onchange="setF('owner',this.value)"><option value="">全部负责人</option>${owners.map(o=>`<option value="${o.id}" ${String(f.owner)===String(o.id)?'selected':''}>${esc(o.name||('#'+o.id))}</option>`).join('')}</select>
       <select onchange="setF('stage',this.value)"><option value="">全部阶段</option>${S.stages.map(s=>`<option ${f.stage===s?'selected':''}>${s}</option>`).join('')}</select>
       <select onchange="setF('pool',this.value)"><option value="">全部池</option>${S.pools.map(s=>`<option ${f.pool===s?'selected':''}>${s}</option>`).join('')}</select>
       <select onchange="setF('grade',this.value)"><option value="">全部意向</option>${['A','B','C'].map(g=>`<option ${f.grade===g?'selected':''}>${g}</option>`).join('')}</select>
@@ -288,18 +392,22 @@ async function viewList(v){
       </select>
     </div>
     <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <select id="lfSaved" class="lf-sel" title="常用筛选" onchange="applySavedFilter(this.value)">${savedFilterOptions(S.cache.listFilterName || '')}</select>
+      <button class="sm ghost" id="lfDelBtn" title="删除选中的常用筛选" onclick="delSavedFilter()" ${savedFilters().some(x=>x.name===S.cache.listFilterName)?'':'disabled'}>✕</button>
+      <button class="sm" onclick="openSaveFilter()">保存筛选</button>
+      <button class="sm" onclick="openColPicker()">列</button>
       <button class="sm" onclick="exportCsv()">导出 CSV</button>
       ${hasPerm('cust.create')?`<button class="sm" onclick="askImport()">批量导入</button>`:''}
       <button class="sm ghost" onclick="resetFilter()">清空筛选</button>
       <span class="hint" id="listHint" style="margin-left:auto"></span>
-    </div></div><div id="listBody" class="card"><p class="hint">加载中…</p></div>`;
+    </div></div><div id="listBody" class="card">${loadingBox()}</div>`;
   const r = await api('/customers?'+qs);
   const rows = r.rows; LAST_ROWS = rows;
   const hint = $('#listHint'); if(hint) hint.textContent = `当前 ${rows.length} 条`;
   $('#listBody').innerHTML = `<h3><b style="color:var(--fg)">${rows.length}</b> 个客户
     <span style="color:var(--line);margin:0 4px">|</span>报价 <b style="color:var(--fg)">¥${money(r.sum.quote)}</b>
     <span style="color:var(--line);margin:0 4px">|</span>已收 <b style="color:var(--acc)">¥${money(r.sum.paid)}</b></h3>
-  <table class="mob"><thead><tr><th>客户</th><th>小区/户型</th><th>渠道</th><th>阶段</th><th>方案</th><th>深化</th><th>意向</th><th>负责人</th><th>报价</th><th>下次跟进</th></tr></thead><tbody>
+  <table class="mob"><thead><tr><th>客户</th>${LIST_COLS.map(c=>`<th data-l="${c}">${c}</th>`).join('')}</tr></thead><tbody>
   ${rows.map(c=>{const od=c.next_follow_at&&dt(c.next_follow_at)<new Date().toISOString().slice(0,10);
     return `<tr onclick="openCust(${c.id})" style="--sc:${stageHex(c.stage)};cursor:pointer">
     <td class="t" data-l="客户"><b>${esc(c.name)}</b>
@@ -309,20 +417,20 @@ async function viewList(v){
     <td class="hm" data-l="小区/户型">${esc(c.community||'—')}${c.house_type?' · '+esc(c.house_type):''}${c.area?' · '+esc(c.area)+'㎡':''}</td>
     <td class="hm" data-l="渠道"><span class="chan">${esc(c.channel||'—')}</span></td>
     <td class="hm" data-l="阶段"><span class="tag ${stageCls(c.stage)}">${esc(c.stage)}</span></td>
-    <td class="hm" data-l="方案">${c.scheme_name ? person(c.scheme_name, 22, c.scheme_avatar)+(c.scheme_stage?`<span class="sub">${esc(c.scheme_stage)}</span>`:'') : '<span class="hint">—</span>'}</td>
-    <td class="hm" data-l="深化">${c.detail_name ? person(c.detail_name, 22, c.detail_avatar)+(c.detail_stage?`<span class="sub">${esc(c.detail_stage)}</span>`:'') : '<span class="hint">—</span>'}</td>
+    <td class="hm" data-l="方案">${c.scheme_name ? person(c.scheme_name, 22, c.scheme_avatar) : '<span class="hint">—</span>'}</td>
+    <td class="hm" data-l="深化">${c.detail_name ? person(c.detail_name, 22, c.detail_avatar) : '<span class="hint">—</span>'}</td>
     <td class="hm" data-l="意向">${c.grade?`<span class="grade ${esc(c.grade)}">${esc(c.grade)}</span>`:'<span class="hint">—</span>'}</td>
     <td class="hm" data-l="负责人">${person(c.owner_name||'未分配', 22, c.owner_avatar)}</td>
     <td class="hm" data-l="报价">${moneyOr(c.quote_amount) ? '¥'+money(c.quote_amount) : '<span class="hint">—</span>'}</td>
     <td class="hm" data-l="下次跟进" ${od?'style="color:var(--bad);font-weight:600"':''}>${c.next_follow_at?(od?'逾期 ':'')+dt(c.next_follow_at):'—'}</td></tr>`;}).join('')}
   </tbody></table>
   ${rows.length?'':emptyBox('没有符合条件的客户')}`;
+  applyColVis();
 }
-function resetFilter(){ S.cache.listFilter = {}; if(S.tab==='list') viewList($('#view')); }
-function renderPersonConv(v){ const list=S.cache.pcPeople||[]; const p=list.find(x=>String(x.id)===String(v))||list[0]; if(!p||!S.convTrio) return; const el=$('#pcBody'); if(el) el.innerHTML=S.convTrio(p.intent,p.dep,p.win,p.n); }
+function resetFilter(){ S.cache.listFilter = {}; S.cache.listFilterName = ''; if(S.tab==='list') viewList($('#view')); }
 
 async function viewWarn(v){
-  v.innerHTML='<p class="hint">加载中…</p>';
+  v.innerHTML=loadingBox();
   let res;
   try{ res = await api('/reservoir'); }
   catch(e){ v.innerHTML=`<div class="err">加载失败：${esc(e.message)}</div>`; return; }
@@ -362,6 +470,7 @@ async function viewWarn(v){
     :emptyBox('蓄水池是空的')}
   </div>`;
   v.innerHTML = h;
+  if (typeof renderTasksSection === 'function') { const taskBox = document.createElement('div'); v.appendChild(taskBox); renderTasksSection(taskBox); }
 }
 
 function donutPool(items, total){
@@ -386,7 +495,7 @@ async function viewStats(v){
     <div class="seg">${PRESETS.map(([k,t])=>`<button class="${activeKey===k?'pri':''}" onclick="setRange('${k}')">${t}</button>`).join('')}</div>
     <div class="rangebar${custom?' on':''}"><span class="rb-k">自定义</span> <input type="date" value="${f.from||''}" onchange="setSF('from',this.value)"> 至
       <input type="date" value="${f.to||''}" onchange="setSF('to',this.value)"></div>
-  </div><div id="statBody"><p class="hint">加载中…</p></div>`;
+  </div><div id="statBody">${loadingBox()}</div>`;
   let s;
   try{ s = await api('/stats?'+qs); }catch(e){ $('#statBody').innerHTML=`<div class="err">加载失败：${esc(e.message)}</div>`; return; }
 
@@ -407,28 +516,6 @@ async function viewStats(v){
   };
   const donut = (pct, color, label, sub, big) => `<div class="donut">${ring(pct, color, big, label)}<div class="ds">${sub}</div></div>`;
 
-  /* 意向 / 定金 / 成交 三环 + 堆叠比例条：简洁直观看出各环节占比 */
-  const convTrio = (intent, dep, win, n) => {
-    const col = { intent:'#2f6bff', dep:'#d97706', win:'#0c9d3f' };
-    const pc = (v)=> n? Math.round(v/n*1000)/10 : 0;
-    const seg = (v)=> n? (v/n*100) : 0;
-    const rows = [
-      ['意向客户', intent, col.intent, '有 A/B/C 意向等级'],
-      ['定金客户', dep, col.dep, '已交定金 / 首款'],
-      ['成交客户', win, col.win, '阶段为成交及之后'],
-    ];
-    return `<div class="donuts" style="grid-template-columns:repeat(3,minmax(0,1fr))">
-      ${rows.map(([lab,v,co,tip])=>donut(pc(v), co, lab, `${v} 户 / 总 ${n} 户`, pc(v)+'%')).join('')}
-    </div>
-    <div class="convbar" style="display:flex;height:14px;border-radius:8px;overflow:hidden;margin:16px 0 8px;background:#eceff5">
-      ${rows.map(([lab,v,co])=>seg(v)>0?`<div title="${lab} ${v} 户 ${pc(v)}%" style="width:${seg(v)}%;background:${co};transition:width .6s ease"></div>`:'').join('')}
-    </div>
-    <div style="display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--mut)">
-      ${rows.map(([lab,v,co])=>`<span style="display:inline-flex;align-items:center;gap:6px"><i style="width:10px;height:10px;border-radius:3px;background:${co};display:inline-block"></i>${lab} <b style="color:var(--fg);font-variant-numeric:tabular-nums">${pc(v)}%</b> <span style="opacity:.7">(${v}户)</span></span>`).join('')}
-    </div>`;
-  };
-  S.convTrio = convTrio;
-
   /* 阶段漏斗（人工 + 比例）*/
   const maxN = Math.max(1, ...s.funnel.map(x=>x.n));
   const funnelRow = (label, n, prevN, color) => `<div class="frow"><span class="fl"><i style="background:${color}"></i>${label}</span>
@@ -436,67 +523,59 @@ async function viewStats(v){
       <span class="fn">${n}</span></div>
       ${prevN?`<div class="hint" style="margin:-4px 0 6px 94px;font-size:11.5px">本步转化 <b style="color:${color}">${pctTxt(n,prevN)}</b></div>`:''}`;
 
-  /* 九段漏斗按负责人筛选：只在前端切数据，不重复请求 */
-  const fnStages = s.stages, fnByOwner = s.funnelByOwner || [];
-  S.renderFunnel = (val) => {
-    const box = $('#fnBody'); if(!box) return;
-    let funnel = s.funnel;
-    if(val){ const o = fnByOwner.find(x=>(x.owner_id==null?'null':String(x.owner_id))===String(val)); if(o) funnel = o.funnel; }
-    const mx = Math.max(1, ...funnel.map(x=>x.n));
-    box.innerHTML = fnStages.map((st,i)=>{
-      const n = (funnel.find(x=>x.stage===st)||{}).n||0;
-      const pv = i ? ((funnel.find(x=>x.stage===fnStages[i-1])||{}).n||0) : 0;
-      const color = stageHex(st);
-      return `<div class="frow"><span class="fl"><i style="background:${color}"></i>${st}</span>
-        <div class="fbar"><div style="width:${Math.round(n/mx*100)}%;background:${color}"></div></div>
-        <span class="fn">${n}</span></div>
-        ${pv?`<div class="hint" style="margin:-4px 0 6px 94px;font-size:11.5px">本步转化 <b style="color:${color}">${pctTxt(n,pv)}</b></div>`:''}`;
-    }).join('');
-  };
-  window.renderFunnel = S.renderFunnel;
-
   const people = (s.people||[]).slice().sort((a,b)=> (b.win-a.win) || (b.n-a.n));
-  S.cache.pcPeople = people.map(p=>({id:(p.owner_id==null?'':p.owner_id),name:p.name||'未分配',intent:p.intent||0,dep:p.dep||0,win:p.win||0,n:p.n||0}));
   const maxDeal = Math.max(1, ...people.map(p=>p.deal||0));
+  const hasDeal = people.some(p => (p.deal||0) > 0);   // 全部成交金额为零时不渲染排名（避免出现 ¥0 的虚假排行）
 
+  /* 设计 / 交付 / 售后分析：横向条 + 一行汇总（数据来自 /stats 的 design / delivery / issues） */
+  const D = s.design || {}, DL = s.delivery || {}, IS = s.issues || {};
+  const ST = { todo:'待接单', accepted:'已接单', in_progress:'进行中', revision:'修改中', confirm_pending:'待确认', confirmed:'已确认', done:'已完成', open:'处理中', pending:'待派单', review:'待复核', closed:'已关闭' };
+  const bars = (rows, color, nameOf) => { const mx = Math.max(1, ...(rows||[]).map(r => r.n)); return (rows||[]).length ? rows.map(r => `<div class="frow"><span class="fl"><i style="background:${color}"></i>${esc(nameOf(r))}</span>
+      <div class="fbar"><div style="width:${Math.round((r.n||0)/mx*100)}%;background:${color}"></div></div><span class="fn">${r.n||0}</span></div>`).join('') : '<p class="hint">区间内暂无数据</p>'; };
+  const sumN = a => (a||[]).reduce((x, r) => x + (r.n||0), 0);
+  const designHtml = bars(D.by_status, C.violet, r => ST[r.status]||r.status)
+    + `<p class="hint" style="margin:10px 0 0">超期任务 <b style="color:${D.overdue?C.bad:'var(--mut)'}">${D.overdue||0}</b> · 平均出图周期 ${D.avg_days==null?'—':D.avg_days+' 天'} · 区间内完成量房 ${D.visits_done||0} 次</p>`;
+  const deliveryHtml = bars(DL.by_stage, C.pri, r => r.stage)
+    + `<p class="hint" style="margin:10px 0 0">逾期项目 <b style="color:${DL.overdue?C.bad:'var(--mut)'}">${DL.overdue||0}</b> · 区间内安装 ${sumN(DL.install_month)} 次 · 验收 ${sumN(DL.accept_month)} 次</p>`;
+  const issueHtml = bars(IS.by_type, C.warn, r => r.type)
+    + `<p class="hint" style="margin:10px 0 0">未关闭 <b>${IS.open||0}</b> · 平均处理 ${IS.avg_days==null?'—':IS.avg_days+' 天'}</p>`;
   $('#statBody').innerHTML = `
   <div class="rangebar" style="margin:0 0 12px">统计区间：<b>${esc(s.range.label)}</b>${s.range.from?` <span class="hint">${s.range.from} ~ ${s.range.to}</span>`:' <span class="hint">不限时间</span>'}
-    <span class="hint">· 口径：按客户录入日期统计；成交＝当前阶段为成交及之后</span>
+    <span class="hint">· 口径：客户类指标按录入日期；有生效合同时另给「按合同签订日期」的成交</span>
     <span class="hint">· 上一周期成交 ¥${money(s.prev.deal)}／${s.prev.n} 户 · 去年同期 ¥${money(s.yoy.deal)}／${s.yoy.n} 户</span></div>
 
   <div class="kpis">
-    ${kpiCard(s.amt.n, '客户数', KIC.users, '#2f6bff', '#eef4ff')}
-    ${kpiCard('¥'+money(s.amt.quote), '报价', KIC.quote, '#7a2fd6', '#f3e9ff')}
-    ${kpiCard('¥'+money(s.amt.deal), '成交', KIC.deal, '#0c9d3f', '#e8f8ee')}
-    ${kpiCard('¥'+money(s.amt.paid), '已收款', KIC.cash, '#d97706', '#fff5e6')}
+    ${kpiCard(s.amt.n, '客户数', KIC.users, C.pri, C.priSoft)}
+    ${kpiCard('¥'+money(s.amt.quote), '报价', KIC.quote, C.violet, C.violetSoft)}
+    ${kpiCard('¥'+money(s.amt.deal), '成交', KIC.deal, C.ok, C.okSoft)}
+    ${kpiCard('¥'+money(s.amt.paid), '已收款', KIC.cash, C.warn, C.warnSoft)}
+    ${s.contracts && s.contracts.n ? kpiCard('¥'+money(s.contracts.deal), `成交（按合同签订）· ${s.contracts.n} 份`, KIC.deal, C.pri, C.priSoft) : ''}
   </div>
+  ${s.cash ? `<p class="hint" style="margin:-10px 0 16px">区间内实际回款 <b>¥${money(s.cash.paid_in_range)}</b> · 退款 ¥${money(s.cash.refund_in_range)} · 净回款 <b>¥${money(s.cash.net)}</b>（按收款 / 退款实际日期）</p>` : ''}
+  ${s.contracts && s.contracts.n ? `<p class="hint" style="margin:-4px 0 16px">按合同签订日期：${(s.contracts.by_month||[]).map(x=>`${esc(x.ym)} ¥${money(x.deal)}／${x.n} 份`).join(' · ')}</p>` : ''}
   <p class="hint" style="margin:-4px 0 16px">成交金额环比：${up(s.amt.deal, s.prev.deal)||'<span class="hint">上一周期没有成交，无法对比</span>'}
     ${s.yoy&&s.yoy.from?` · 同比（${s.yoy.from} ~ ${s.yoy.to}）：${up(s.amt.deal, s.yoy.deal)||'<span class="hint">去年同期没有成交</span>'}`:''}</p>
 
-  <div class="card"><h3>整体转化 <span class="hint" style="font-weight:400">意向 · 定金 · 成交 各占全部录入客户的比例</span></h3>
-    ${convTrio(c.intent||0, c.dep, c.win, c.n)}
-    <p class="hint" style="margin:12px 0 0">报价率 <b>${c.quoteRate}%</b> · 净成交率（剔除无效）<b>${c.winRateValid}%</b> · 有效客户 ${c.valid} 户 · 无效 ${Math.max(0,c.n-c.valid)} 户 · 定金 → 成交 <b>${pctTxt(c.win,c.dep)}</b></p>
-  </div>
-
-  <div class="card"><h3>个人转化 <span class="hint" style="font-weight:400">选一个负责人，看他的意向 · 定金 · 成交占其客户总数的比例</span></h3>
-    ${people.length?`<div style="margin-bottom:14px;max-width:340px">
-      <select id="pcOwner" onchange="renderPersonConv(this.value)" style="width:100%">
-        ${people.map((p,i)=>`<option value="${p.owner_id==null?'':p.owner_id}" ${i===0?'selected':''}>${esc(p.name||'未分配')} · ${p.n} 户</option>`).join('')}
-      </select>
+  <div class="card"><h3>整体转化 <span class="hint" style="font-weight:400">环形＝各环节占全部录入客户的比例</span></h3>
+    <div class="donuts">
+      ${donut(c.touchRate, C.pri, '跟进率', `已跟进 <em>${c.touch}</em> / ${c.n} 户`, c.touchRate+'%')}
+      ${donut(c.quoteRate, C.violet, '报价率', `出过报价 <em>${c.quote}</em> / ${c.n} 户`, c.quoteRate+'%')}
+      ${donut(c.depRate, C.warn, '定金率', `已交定金 <em>${c.dep}</em> / ${c.n} 户`, c.depRate+'%')}
+      ${donut(c.winRate, C.ok, '成交率', `成交 <em>${c.win}</em> / ${c.n} 户`, c.winRate+'%')}
     </div>
-    <div id="pcBody">${(()=>{ const p=people[0]; return convTrio(p.intent||0, p.dep, p.win, p.n); })()}</div>`:emptyBox('这个时间段内还没有个人数据')}
+    <p class="hint" style="margin:12px 0 0">净成交率（剔除无效客户）<b>${c.winRateValid}%</b> · 有效客户 ${c.valid} 户 · 无效 ${Math.max(0,c.n-c.valid)} 户 · 定金 → 成交 <b>${pctTxt(c.win,c.dep)}</b> · 报价 → 成交 <b>${pctTxt(c.win,c.quote)}</b></p>
   </div>
 
   <div class="card"><h3>关键四步 <span class="hint" style="font-weight:400">每步之间掉了多少人</span></h3>
-    <div class="steps">
-      ${[['录入', c.n, '#2f6bff'], ['跟进', c.touch, '#2f6bff'], ['报价', c.quote, '#7a2fd6'], ['成交', c.win, '#0c9d3f']].map(([t,n,col],i,arr)=>
+    <div class="stats-steps">
+      ${[['录入', c.n, C.pri], ['跟进', c.touch, C.pri], ['报价', c.quote, C.violet], ['成交', c.win, C.ok]].map(([t,n,col],i,arr)=>
         `<div class="st"><div class="dot" style="background:${col}">${n}</div><div class="nlab">${t}${i?`<b>${pctTxt(n, arr[i-1][1])}</b>`:'<b>&nbsp;</b>'}</div></div>`).join('')}
     </div>
   </div>
 
   <div class="card"><h3>每个负责人的转换率 <span class="hint" style="font-weight:400">录入 → 到报价 → 到定金 → 成交（含转化率与收款）</span></h3>
   ${people.length?`<table class="mob"><thead><tr><th>负责人</th><th>录入</th><th>到报价</th><th>到定金</th><th>成交</th><th>成交率</th><th>净成交率</th><th>成交额</th><th>已收</th><th>收款进度</th><th>无效</th><th>进场</th></tr></thead><tbody>
-    ${people.map(p=>`<tr style="--sc:#0c9d3f"><td class="t" data-l="负责人"><b>${esc(p.name||'未分配')}</b><span class="sub hm">成交率 ${p.winRate}%</span></td>
+    ${people.map(p=>`<tr style="--sc:#0c9d3f"><td class="t" data-l="负责人"><b>${esc(p.name||'未分配')}${p.deleted?' <span class="hint" style="color:var(--mut)">已离职</span>':''}</b><span class="sub hm">成交率 ${p.winRate}%</span></td>
       <td data-l="录入">${p.n}</td>
       <td data-l="到报价">${p.quote} <span class="hint">${p.quoteRate}%</span></td>
       <td data-l="到定金">${p.dep} <span class="hint">${p.depRate}%</span></td>
@@ -505,29 +584,29 @@ async function viewStats(v){
       <td data-l="净成交率">${p.winRateValid}%</td>
       <td data-l="成交额">¥${money(p.deal)}</td>
       <td data-l="已收">¥${money(p.paid)}</td>
-      <td data-l="收款进度"><div style="display:flex;align-items:center;gap:6px"><div class="hbar" style="flex:1"><div style="width:${Math.min(100,p.collectRate)}%;background:${p.collectRate>=99?'#0c9d3f':'#f0a020'}"></div></div><span class="hint">${p.collectRate}%</span></div>
+      <td data-l="收款进度"><div style="display:flex;align-items:center;gap:6px"><div class="hbar" style="flex:1"><div style="width:${Math.min(100,p.collectRate)}%;background:${p.collectRate>=99?C.ok:'#f0a020'}"></div></div><span class="hint">${p.collectRate}%</span></div>
         ${p.unpaid?`<span class="sub">未收 ¥${money(p.unpaid)}</span>`:''}</td>
       <td data-l="无效">${p.void?`<span style="color:var(--bad)">${p.void}</span>`:'0'}</td>
       <td data-l="进场">${p.deliv||0} 次</td></tr>`).join('')}
   </tbody></table>
   <p class="hint" style="margin:10px 0 0">成交率＝成交 / 录入（含无效客户）；净成交率＝成交 / 剔除无效后的客户数，更能看出业务员真实水平。</p>`:emptyBox('这个时间段内还没有个人数据')}</div>
 
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin:0 0 16px">
+    <div class="card" style="margin:0"><h3>设计分析 <span class="hint" style="font-weight:400">任务状态 · 超期 · 出图周期</span></h3>${designHtml}</div>
+    <div class="card" style="margin:0"><h3>交付分析 <span class="hint" style="font-weight:400">进行中项目 · 逾期 · 安装 / 验收</span></h3>${deliveryHtml}</div>
+    <div class="card" style="margin:0"><h3>售后分析 <span class="hint" style="font-weight:400">未关闭 · 原因分布 · 处理时长</span></h3>${issueHtml}</div>
+  </div>
+
   <div class="two">
     <div class="card"><h3>成交额排行 <span class="hint" style="font-weight:400">谁撑起了这个月的业绩</span></h3>
-    ${people.length?people.map((p,i)=>`<div class="prank"><span class="rk">${i+1}</span><span class="nm">${esc(p.name||'未分配')}</span>
-      <div class="pb"><div style="width:${Math.max(2,Math.round((p.deal||0)/maxDeal*100))}%;background:${i===0?'#0c9d3f':'#2f6bff'}"></div></div>
-      <span class="pv">¥${money(p.deal)}</span><span class="pc">${p.win} 单</span></div>`).join(''):emptyBox('没有数据')}</div>
+    ${hasDeal?people.map((p,i)=>`<div class="prank"><span class="rk">${i+1}</span><span class="nm">${esc(p.name||'未分配')}</span>
+      <div class="pb"><div style="width:${Math.max(2,Math.round((p.deal||0)/maxDeal*100))}%;background:${i===0?C.ok:C.pri}"></div></div>
+      <span class="pv">¥${money(p.deal)}</span><span class="pc">${p.win} 单</span></div>`).join(''):emptyBox('所选区间内还没有成交金额')}</div>
 
     <div class="card"><h3>九段漏斗 <span class="hint" style="font-weight:400">累计到达该阶段及以上的人数 · 括号内是相对上一步的转化</span></h3>
-    ${(s.funnelByOwner||[]).length?`<div style="margin-bottom:12px;max-width:340px">
-      <select id="fnOwner" onchange="renderFunnel(this.value)" style="width:100%">
-        <option value="">全部负责人（团队）</option>
-        ${s.funnelByOwner.map(o=>`<option value="${o.owner_id==null?'null':o.owner_id}">${esc(o.name)} · ${o.funnel[s.stages.length-1].n} 人</option>`).join('')}
-      </select>
-    </div>`:''}
-    <div id="fnBody">${s.stages.map((st,i)=>{const n=(s.funnel.find(x=>x.stage===st)||{}).n||0;
+    ${s.stages.map((st,i)=>{const n=(s.funnel.find(x=>x.stage===st)||{}).n||0;
       const pv=i?((s.funnel.find(x=>x.stage===s.stages[i-1])||{}).n||0):0;
-      return funnelRow(st, n, pv, stageHex(st));}).join('')}</div></div>
+      return funnelRow(st, n, pv, stageHex(st));}).join('')}</div>
   </div>
 
   <div class="card"><h3>渠道转化率 <span class="hint" style="font-weight:400">哪个渠道来的人最能成单</span></h3>
@@ -537,6 +616,7 @@ async function viewStats(v){
       <td data-l="成交">${x.win}</td><td data-l="成交额">¥${money(x.deal)}</td>
       <td data-l="成交率" class="hm"><div style="display:flex;align-items:center;gap:6px"><div class="hbar" style="flex:1"><div style="width:${Math.min(100,x.winRate)}%;background:#0c9d3f"></div></div><b>${x.winRate}%</b></div></td></tr>`).join('')}
   </tbody></table>`:emptyBox('这个时间段内还没有渠道数据')}</div>
+  ${(typeof renderChannelsSection === 'function') ? renderChannelsSection() : ''}
 
   <div class="two">
     <div class="card"><h3>走势 <span class="hint" style="font-weight:400">${s.trend.length&&s.trend[0].k.length===10?'按天':'按月'} · 蓝=录入 绿=成交</span></h3>
@@ -562,17 +642,17 @@ async function viewStats(v){
 
     <div class="card"><h3>风险提示 <span class="hint" style="font-weight:400">客户都压在哪些池子里</span></h3>
     ${donutPool([
-      [s.warn.due||0, '#d97706', '即将逾期', '该跟进了'],
+      [s.warn.due||0, C.warn, '即将逾期', '该跟进了'],
       [s.warn.pending||0, '#c2410c', '待跟进', '放着没动'],
-      [s.warn.reservoir||0, '#7a2fd6', '蓄水池', '在公海里'],
-      [Math.max(0,(c.n||0)-(s.warn.due||0)-(s.warn.pending||0)-(s.warn.reservoir||0)), '#0c9d3f', '正常在跟', '健康客户'],
+      [s.warn.reservoir||0, C.violet, '蓄水池', '在公海里'],
+      [Math.max(0,(c.n||0)-(s.warn.due||0)-(s.warn.pending||0)-(s.warn.reservoir||0)), C.ok, '正常在跟', '健康客户'],
     ], c.n)}
     </div>
   </div>`;
 }
 
 async function viewAdmin(v){
-  v.innerHTML = '<p class="hint">加载中…</p>';
+  v.innerHTML = loadingBox();
   const canUser = hasPerm('user.manage'), canRole = hasPerm('role.manage'), canLog = hasPerm('audit.view');
   const [u, a, tr, emp] = await Promise.all([
     canUser ? api('/users') : Promise.resolve({ rows: [] }),
@@ -588,10 +668,10 @@ async function viewAdmin(v){
   S.logF = S.logF || {};
   const brand = S.brand || { name: 'keflow', sub: '客户全流程', login_sub: '', color: 'blue', logo: '' };
   S.cache.color = brand.color || 'blue'; S.cache.logo = undefined;
-  const HEX = { blue: '#2f6bff', green: '#0f9d58', purple: '#7c3aed', red: '#d92d20', black: '#1f2937' };
+  const HEX = { blue: C.pri, green: C.ok, purple: '#7c3aed', red: '#d92d20', black: '#1f2937' };
   const CNAME = { blue: '蓝', green: '绿', purple: '紫', red: '红', black: '黑' };
   const logoMark = brand.logo ? `<img src="${brand.logo}" alt="">` : `<svg viewBox="0 0 24 24">${CUBE_SVG}</svg>`;
-  const isBoss = ['owner','admin','gm','chairman'].includes(S.me.role);
+  const isBoss = S.me.role === 'owner' || S.me.role === 'admin';
 
   const brandCard = (S.me.role === 'admin') ? `<div class="card"><h3>门店外观 <span class="hint" style="font-weight:400">店名、主题色、Logo 改完全店生效</span></h3>
   <label>店名</label><input id="bdName" value="${esc(brand.name)}" maxlength="20">
@@ -701,7 +781,7 @@ ${isAdminAcc ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;
       <td data-l="直属负责人">${esc(e.manager_name||'—')}</td>
       <td data-l="状态">${e.status==='active'?'在职':e.status==='leave'?'停用':'<span style="color:var(--bad)">离职</span>'}</td>
       <td data-l="账号">${e.has_account?esc(e.username):'<span class="hint">未开通</span>'}</td>
-      <td data-l="角色">${(e.roles||[]).map(k=>esc(S.roles[k]||k)).join('、')||'—'}</td>
+      <td data-l="角色">${(e.roles||[]).map(k=>esc(S.roles[k]||k)).join('、')||'—'}${e.has_account?`<span class="sub">范围：${esc(SCOPE_NAME[e.data_scope]||'仅本人')}${e.data_scope==='users'?`（${(e.scope_user_ids||[]).length} 人）`:''}</span>`:''}</td>
       <td data-l="操作"><span style="display:flex;gap:6px;flex-wrap:wrap">
         <button class="sm" onclick="empEdit(${e.id})">编辑</button>
         <button class="sm" onclick="empAccount(${e.id})">${e.has_account?'账号/角色':'开通账号'}</button>
@@ -736,13 +816,27 @@ ${isAdminAcc ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;
 }
 
 async function openCust(id, tab){
-  openModal('<p class="hint" style="padding:6px 2px">加载中…</p>');
+  openModal(loadingBox());
   let c;
   try{ c = (await api('/customers/'+id)).customer; }catch(e){ $('#modal').innerHTML=`<div class="err">${esc(e.message)}</div>`; return; }
+  const prev = S.cache.cust;
   S.cache.cust = c;
+  if(!prev || prev.id !== c.id) S.cache.designOpen = 0;
+  S.cache.custTimeline = null;
+  await loadCustExtra(c.id);
   if(tab) S.cache.custTab = tab;
   const keep = S.cache.custTab && S.cache.custTab !== 'new' ? S.cache.custTab : 'overview';
   await custTab(keep);
+}
+/* 客户详情页的合同 / 量房 / 设计任务：打开客户时一起拉取，供页签角标和列表使用 */
+async function loadCustExtra(cid){
+  const get = p => api(p).then(r => (r && r.rows) || []).catch(() => []);
+  const [contracts, visits, tasks] = await Promise.all([
+    get('/contracts?customer_id=' + cid),
+    get('/measure-visits?customer_id=' + cid),
+    get('/design-tasks?customer_id=' + cid)
+  ]);
+  S.cache.custExtra = { cid: Number(cid), contracts, visits, tasks };
 }
 
 async function custTab(t){
@@ -753,8 +847,13 @@ async function custTab(t){
   const canFu = hasPerm('fu.other') || hasPerm('cust.edit_other') || c.owner_id === (S.me && S.me.id);
   const canDeliver = hasPerm('deal.deliver');
   const canQuote = hasPerm('deal.quote'), canPay = hasPerm('deal.pay');
+  const canEd = hasPerm('cust.edit') || hasPerm('project.create');
+  const ex = (S.cache.custExtra && S.cache.custExtra.cid === c.id) ? S.cache.custExtra : { contracts: [], visits: [], tasks: [] };
+  const openTasks = ex.tasks.filter(x => x.status !== 'done').length;
+  const tlCache = S.cache.custTimeline && S.cache.custTimeline.cid === c.id ? S.cache.custTimeline : null;
   const TABS2 = [['overview','概览',0],['follow','跟进',c.followups.length],['quote','报价',c.quotes.length],
-    ['pay','收款',c.payments.length],['dlv','交付',c.deliveries.length],['log','记录',c.audit.length]];
+    ['pay','收款',c.payments.length],['contract','合同',ex.contracts.length],['design','设计',openTasks],
+    ['dlv','交付',c.deliveries.length],['log','记录',c.audit.length],['timeline','时间轴',tlCache ? tlCache.rows.length : 0]];
 
   const head = `
   <div class="mhead">
@@ -811,13 +910,6 @@ async function custTab(t){
         ${S.pools.map(s=>`<option ${c.pool===s?'selected':''}>${s}</option>`).join('')}</select></div>
         ${isMgr?`<div><label>改负责人</label><select id="sOwner" onchange="chOwner(${c.id},this.value)"><option value="">—</option></select></div>`:''}
       </div>
-    </div>
-    <div class="card" style="margin-bottom:12px"><h3>阶段起止记录 <span class="hint" style="font-weight:400">每次进入阶段的开始时间，离开 / 结束时补结束时间</span></h3>
-      ${(c.stage_logs||[]).length?`<table class="mob"><thead><tr><th>阶段</th><th>开始时间</th><th>结束时间</th></tr></thead><tbody>
-        ${c.stage_logs.map(l=>`<tr style="--sc:${stageHex(l.stage)}"><td class="t" data-l="阶段"><b>${esc(l.stage)}</b></td>
-          <td data-l="开始时间">${esc(dtm(l.started_at))}</td>
-          <td data-l="结束时间">${l.ended_at?esc(dtm(l.ended_at)):'<span class="tag acc">进行中</span>'}</td></tr>`).join('')}
-      </tbody></table>`:emptyBox('暂无阶段记录')}
     </div>${zone}`;
   } else if(t==='follow'){
     body = `
@@ -847,7 +939,8 @@ async function custTab(t){
         <div><label>金额</label><input id="qAmt" type="number" inputmode="decimal"></div>
         <div class="btncell"><button class="sm pri" onclick="addQuote(${c.id})"${canQuote?'':' disabled'}>${canQuote?'加一行':'无报价权限'}</button></div>
       </div>
-    </div>`;
+    </div>
+    ${(typeof renderQuoteSheetsSection==='function') && hasPerm('deal.quote') ? renderQuoteSheetsSection(c.id) : ''}`;
   } else if(t==='pay'){
     body = `
     <div class="card"><h3>收款记录 <span class="hint" style="font-weight:400">已收 ¥${money(c.paid_amount)}${c.deal_amount?' / 成交 ¥'+money(c.deal_amount):''}</span></h3>
@@ -879,6 +972,101 @@ body = custProjCard(c) + `
         <div class="btncell"><button class="sm pri" onclick="addDelivery(${c.id})"${hasPerm('deal.deliver')?'':' disabled'}>${hasPerm('deal.deliver')?'登记进场':'无交付权限'}</button></div>
       </div>
     </div>`;
+  } else if(t==='contract'){
+    const rows = ex.contracts;
+    const stTag = s => s==='draft' ? '<span class="tag">草稿</span>'
+      : s==='active' ? '<span class="tag acc">生效</span>'
+      : s==='changed' ? '<span class="tag s2">变更</span>'
+      : s==='done' ? '<span class="tag ok">完成</span>'
+      : '<span class="tag risk">已取消</span>';
+    const acts = r => {
+      if(!canEd) return '';
+      if(r.status==='draft') return `<button class="sm" onclick="openContractModal(${c.id},${r.id})">编辑</button>
+        <button class="sm pri" onclick="contractStatus(${r.id},'active')">生效</button>
+        <button class="sm danger" onclick="delContract(${c.id},${r.id},'${esc(r.code||'')}')">删除</button>`;
+      if(r.status==='active'||r.status==='changed') return `<button class="sm pri" onclick="contractStatus(${r.id},'done')">完成</button>
+        <button class="sm danger" onclick="openContractCancel(${c.id},${r.id},'${esc(r.code||'')}')">取消</button>`;
+      return '';
+    };
+    body = `
+    <div class="card"><h3 style="justify-content:space-between"><span>合同 · ${rows.length}</span>
+      ${canEd?`<button class="sm pri" style="margin-left:auto" onclick="openContractModal(${c.id})">＋ 新增合同</button>`:''}</h3>
+      ${rows.length?`<table class="mob"><thead><tr><th>编号</th><th>金额</th><th>签订日期</th><th>状态</th><th>备注</th>${canEd?'<th>操作</th>':''}</tr></thead><tbody>
+        ${rows.map(r=>`<tr>
+          <td data-l="编号"><b>${esc(r.code||'—')}</b></td>
+          <td data-l="金额">¥${money(r.amount)}</td>
+          <td data-l="签订日期">${esc(dt(r.sign_date)||'—')}</td>
+          <td data-l="状态">${stTag(r.status)}</td>
+          <td data-l="备注">${esc(r.note||'—')}${r.cancel_reason?`<span class="hint">（${esc(r.cancel_reason)}）</span>`:''}</td>
+          ${canEd?`<td data-l="操作" style="text-align:right;white-space:nowrap">${acts(r)}</td>`:''}
+        </tr>`).join('')}
+      </tbody></table>`:emptyBox('暂无合同')}
+    </div>`;
+  } else if(t==='design'){
+    const vs = ex.visits, ts = ex.tasks;
+    const vTag = s => s==='done' ? '<span class="tag ok">已完成</span>'
+      : s==='cancelled' ? '<span class="tag risk">已取消</span>' : '<span class="tag s2">待量房</span>';
+    const tTag = s => s==='todo' ? '<span class="tag">待接单</span>'
+      : s==='accepted' ? '<span class="tag acc">已接单</span>'
+      : s==='in_progress' ? '<span class="tag s1">进行中</span>'
+      : s==='revision' ? '<span class="tag s2">待修改</span>'
+      : s==='confirm_pending' ? '<span class="tag s2">待确认</span>'
+      : s==='confirmed' ? '<span class="tag ok">已确认</span>'
+      : '<span class="tag ok">已完成</span>';
+    const taskActs = x => {
+      // 设计师本人可以处理自己的任务（后端同样允许），不要求有客户编辑权限
+      if(!canEd && x.designer_id !== S.me.id) return '';
+      const b = (label, act, cls) => `<button class="sm ${cls||''}" onclick="taskAction(${x.id},'${act}')">${label}</button>`;
+      if(x.status==='todo') return b('接单','accept','pri');
+      if(x.status==='accepted') return b('开始','start','pri');
+      if(x.status==='in_progress') return b('提交确认','submit','pri');
+      if(x.status==='revision') return b('开始（重新修改）','start','pri') + b('提交','submit');
+      if(x.status==='confirm_pending') return b('确认','confirm','pri');
+      if(x.status==='confirmed') return b('完成','finish','pri');
+      return '';
+    };
+    body = `
+    <div class="card" style="margin-bottom:12px"><h3 style="justify-content:space-between"><span>量房记录 · ${vs.length}</span>
+      ${canEd?`<button class="sm pri" style="margin-left:auto" onclick="openVisitModal(${c.id})">＋ 预约量房</button>`:''}</h3>
+      ${vs.length?`<table class="mob"><thead><tr><th>时间</th><th>地址</th><th>量房人</th><th>状态</th>${(canEd || vs.some(v=>v.measurer_id===S.me.id))?'<th>操作</th>':''}</tr></thead><tbody>
+        ${vs.map(v=>`<tr>
+          <td data-l="时间">${esc(String(v.visit_at||'').replace('T',' ').slice(0,16)||'—')}</td>
+          <td data-l="地址">${esc(v.address||'—')}</td>
+          <td data-l="量房人">${esc(v.measurer_name||'—')}</td>
+          <td data-l="状态">${vTag(v.status)}</td>
+          ${(canEd || v.measurer_id===S.me.id)?`<td data-l="操作" style="text-align:right;white-space:nowrap">${v.status==='planned'?`<button class="sm pri" onclick="visitDone(${v.id})">标记完成</button>`:''}</td>`:''}
+        </tr>`).join('')}
+      </tbody></table>`:emptyBox('暂无量房记录')}
+    </div>
+    <div class="card"><h3 style="justify-content:space-between"><span>设计任务 · ${ts.length}</span>
+      ${canEd?`<button class="sm pri" style="margin-left:auto" onclick="openTaskModal(${c.id})">＋ 新建任务</button>`:''}</h3>
+      ${ts.length?`<table class="mob"><thead><tr><th>编号</th><th>标题</th><th>设计师</th><th>截止</th><th>状态</th><th>操作</th></tr></thead><tbody>
+        ${ts.map(x=>{
+          const open = S.cache.designOpen === x.id;
+          return `<tr>
+          <td data-l="编号">${esc(x.code||'—')}</td>
+          <td data-l="标题"><b style="cursor:pointer" onclick="toggleVersions(${x.id})">${esc(x.title)}</b>${x.version_count?`<span class="hint"> · ${x.version_count} 版</span>`:''}</td>
+          <td data-l="设计师">${esc(x.designer_name||'—')}</td>
+          <td data-l="截止">${esc(dt(x.due_at)||'—')}</td>
+          <td data-l="状态">${tTag(x.status)}</td>
+          <td data-l="操作" style="text-align:right;white-space:nowrap">${taskActs(x)}<button class="sm ghost" onclick="toggleVersions(${x.id})">版本</button></td>
+        </tr>
+        <tr class="versrow" id="vers-${x.id}" style="display:${open?'':'none'}"><td colspan="6" data-l="方案版本" style="background:#fafbfd">
+          <div class="vlist"><p class="hint">加载中…</p></div>
+          ${(canEd || x.designer_id===S.me.id)?`<div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line2)">
+            <div><label>上传新版本（图片 / PDF / DWG / DXF）</label><input id="vfile-${x.id}" type="file" accept="image/*,.pdf,.dwg,.dxf"></div>
+            <div><label>版本备注（可选）</label><input id="vnote-${x.id}" placeholder="比如：按客户意见调整了厨房"></div>
+            <div class="btncell"><button class="sm pri" onclick="uploadVersion(${x.id},${c.id})">上传新版本</button></div>
+          </div>`:''}
+        </td></tr>`;
+        }).join('')}
+      </tbody></table>`:emptyBox('暂无设计任务')}
+    </div>`;
+  } else if(t==='timeline'){
+    const tl = S.cache.custTimeline && S.cache.custTimeline.cid === c.id ? S.cache.custTimeline : null;
+    if(!tl) body = `<div class="card"><h3>全流程时间轴</h3>${loadingBox('正在加载时间轴…')}</div>`;
+    else if(tl.error) body = `<div class="card"><h3>全流程时间轴</h3><div class="err">${esc(tl.error)} <button class="sm" onclick="S.cache.custTimeline=null;custTab('timeline')">重试</button></div></div>`;
+    else body = timelineHtml(tl.rows);
   } else {
     body = `<div class="card"><h3>变更记录 · ${c.audit.length}</h3>
       ${c.audit.map(a=>`<div class="tl-item" style="padding:9px 0">
@@ -888,6 +1076,8 @@ body = custProjCard(c) + `
   }
 
   $('#modal').innerHTML = head + body;
+  if(t==='timeline' && (!S.cache.custTimeline || S.cache.custTimeline.cid !== c.id)) loadCustTimeline(c.id);
+  if(t==='design' && S.cache.designOpen) loadVersions(S.cache.designOpen);
   if(t==='accept' && $('#cbOwner')){ api('/assignees').then(r=>{ const sel=$('#cbOwner'); if(!sel) return; sel.innerHTML='<option value="">—</option>'+r.rows.map(x=>`<option value="${x.id}" ${p.close_balance_owner_id===x.id?'selected':''}>${esc(x.name)}</option>`).join(''); }).catch(()=>{}); }
   if($('#mask')) $('#mask').scrollTop = 0;
   if($('#modal')) $('#modal').scrollTop = 0;
@@ -900,8 +1090,213 @@ body = custProjCard(c) + `
   }
 }
 
+/* ---------- 客户详情：全流程时间轴 ---------- */
+const TL_NAME = { stage:'阶段', followup:'跟进', quote:'报价', payment:'收款', contract:'合同', measure:'量房', design:'设计', install:'交付', acceptance:'验收', issue:'售后', transfer:'转交', system:'系统' };
+function timelineHtml(rows){
+  const head = `<h3 style="justify-content:space-between"><span>全流程时间轴</span><span class="hint" style="font-weight:400">从录入到交付，一户一档</span></h3>`;
+  if(!rows || !rows.length) return `<div class="card">${head}${emptyBox('暂无记录')}</div>`;
+  return `<div class="card">${head}<div class="ctl">${rows.map(e=>`
+    <div class="ctl-row ${esc(e.type)}">
+      <div class="ctl-head"><b>${esc(dt(e.at))}</b><span class="tag">${esc(TL_NAME[e.type]||e.type||'记录')}</span>${e.actor?`<span>${esc(e.actor)}</span>`:'<span>—</span>'}</div>
+      <div class="ctl-title">${esc(e.title)}</div>
+      ${e.desc?`<p class="ctl-desc">${esc(e.desc)}</p>`:''}
+    </div>`).join('')}</div></div>`;
+}
+async function loadCustTimeline(cid){
+  try{
+    const r = await api('/customers/' + cid + '/timeline');
+    S.cache.custTimeline = { cid: Number(cid), rows: (r && r.rows) || [] };
+  }catch(e){
+    S.cache.custTimeline = { cid: Number(cid), rows: [], error: e.message };
+  }
+  if(S.cache.cust && S.cache.cust.id === Number(cid) && S.cache.custTab === 'timeline') custTab('timeline');
+}
+
+/* ---------- 客户详情：合同 ---------- */
+function openContractModal(cid, id){
+  const c = S.cache.cust || {};
+  const r = id ? ((S.cache.custExtra && S.cache.custExtra.contracts) || []).find(x => Number(x.id) === Number(id)) : null;
+  const ps = c.projects || [];
+  const pid = r && r.project_id ? Number(r.project_id) : 0;
+  openModal(`<div class="mhead"><h3>${r?'编辑合同':'新增合同'}</h3></div>
+  <div class="row"><div><label>合同金额（元）*</label><input id="ctAmt" type="number" inputmode="decimal" value="${r?esc(r.amount):''}"></div>
+    <div><label>签订日期 *</label><input id="ctDate" type="date" value="${esc(r?dt(r.sign_date):'')}"></div></div>
+  <div class="row"><div><label>关联项目（可空）</label><select id="ctProj"><option value="">—</option>${ps.map(p=>`<option value="${p.id}" ${Number(p.id)===pid?'selected':''}>${esc(p.name)}</option>`).join('')}</select></div></div>
+  <label>备注</label><textarea id="ctNote" rows="2" placeholder="付款方式、优惠、特殊约定…">${esc(r?r.note||'':'')}</textarea>
+  <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="saveContract(${cid},${r?r.id:0})">保存</button>
+  <button class="ghost" onclick="custTab('contract')">取消</button></div>`);
+}
+async function saveContract(cid, id){
+  const amount = Number($('#ctAmt').value)||0;
+  if(!(amount>0)){ toast('合同金额必须大于 0','bad'); return; }
+  const sign_date = $('#ctDate').value;
+  if(!sign_date){ toast('请选择签订日期','bad'); return; }
+  const b = { amount, sign_date, note: ($('#ctNote').value||'').trim() };
+  const pid = Number($('#ctProj').value)||0;
+  b.project_id = pid || null;
+  try{
+    if(id) await api('/contracts/'+id, {method:'PATCH', body:JSON.stringify(b)});
+    else await api('/contracts', {method:'POST', body:JSON.stringify(Object.assign({customer_id:cid, status:'draft'}, b))});
+    toast(id?'已保存':'已新增合同', 'ok');
+    await openCust(cid, 'contract');
+  }catch(e){ toast(e.message, 'bad'); }
+}
+async function contractStatus(id, st){
+  try{
+    await api('/contracts/'+id, {method:'PATCH', body:JSON.stringify({status:st})});
+    toast(st==='active'?'合同已生效':st==='done'?'合同已完成':'已更新', 'ok');
+    await openCust(S.cache.cust.id, 'contract');
+  }catch(e){ toast(e.message, 'bad'); }
+}
+function openContractCancel(cid, id, code){
+  openModal(`<div class="mhead"><h3>取消合同</h3></div>
+  <p class="hint" style="margin:0 0 12px">取消「${esc(code)}」后合同为终态，不能再修改。</p>
+  <label>取消原因 *</label><input id="ctCancelReason" placeholder="比如：客户放弃 / 重复签订">
+  <div style="margin-top:16px;display:flex;gap:8px"><button class="danger" onclick="doCancelContract(${cid},${id})">确认取消</button>
+  <button class="ghost" onclick="custTab('contract')">返回</button></div>`);
+}
+async function doCancelContract(cid, id){
+  const reason = ($('#ctCancelReason').value||'').trim();
+  if(!reason){ toast('必须填写取消原因','bad'); return; }
+  try{
+    await api('/contracts/'+id, {method:'PATCH', body:JSON.stringify({status:'cancelled', cancel_reason:reason})});
+    toast('合同已取消','ok'); await openCust(cid, 'contract');
+  }catch(e){ toast(e.message, 'bad'); }
+}
+function delContract(cid, id, code){
+  openModal(`<div class="mhead"><h3>删除合同</h3></div>
+  <p class="hint" style="margin:0 0 12px">即将删除草稿合同「${esc(code)}」，删除后无法恢复。</p>
+  <div style="margin-top:16px;display:flex;gap:8px"><button class="danger" onclick="doDelContract(${cid},${id})">确认删除</button>
+  <button class="ghost" onclick="custTab('contract')">返回</button></div>`);
+}
+async function doDelContract(cid, id){
+  try{ await api('/contracts/'+id, {method:'DELETE'}); toast('已删除','ok'); await openCust(cid, 'contract'); }
+  catch(e){ toast(e.message, 'bad'); }
+}
+
+/* ---------- 客户详情：设计中心 ---------- */
+async function openVisitModal(cid){
+  await projUsers();
+  const c = S.cache.cust || {};
+  const us = S.cache.projUsers || [];
+  openModal(`<div class="mhead"><h3>预约量房</h3></div>
+  <div class="row"><div><label>量房时间 *</label><input id="mvAt" type="datetime-local"></div>
+    <div><label>量房人 *</label><select id="mvUser">${us.map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select></div></div>
+  <label>量房地址</label><input id="mvAddr" value="${esc(c.address||c.community||'')}">
+  <label>备注</label><textarea id="mvNote" rows="2" placeholder="联系人、上门时间、特殊要求…"></textarea>
+  <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="saveVisit(${cid})">保存</button>
+  <button class="ghost" onclick="custTab('design')">取消</button></div>`);
+}
+async function saveVisit(cid){
+  const at = $('#mvAt').value;
+  if(!at){ toast('请选择量房时间','bad'); return; }
+  const uid = Number($('#mvUser').value)||0;
+  if(!uid){ toast('请选择量房人','bad'); return; }
+  try{
+    await api('/measure-visits', {method:'POST', body:JSON.stringify({
+      customer_id:cid, visit_at:at, address:($('#mvAddr').value||'').trim(), measurer_id:uid, note:($('#mvNote').value||'').trim()
+    })});
+    toast('已预约量房','ok'); await openCust(cid, 'design');
+  }catch(e){ toast(e.message, 'bad'); }
+}
+async function visitDone(id){
+  try{
+    await api('/measure-visits/'+id, {method:'PATCH', body:JSON.stringify({status:'done'})});
+    toast('已标记完成','ok'); await openCust(S.cache.cust.id, 'design');
+  }catch(e){ toast(e.message, 'bad'); }
+}
+async function openTaskModal(cid){
+  await projUsers();
+  const c = S.cache.cust || {};
+  const us = S.cache.projUsers || [];
+  const ps = c.projects || [];
+  openModal(`<div class="mhead"><h3>新建设计任务</h3></div>
+  <div class="row"><div><label>任务标题 *</label><input id="tkTitle" placeholder="如：全屋方案 V1"></div>
+    <div><label>设计师 *</label><select id="tkUser">${us.map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select></div></div>
+  <div class="row"><div><label>截止日</label><input id="tkDue" type="date"></div>
+    <div><label>关联项目（可空）</label><select id="tkProj"><option value="">—</option>${ps.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div></div>
+  <label>备注</label><textarea id="tkNote" rows="2" placeholder="设计要求、客户偏好…"></textarea>
+  <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="saveTask(${cid})">创建</button>
+  <button class="ghost" onclick="custTab('design')">取消</button></div>`);
+}
+async function saveTask(cid){
+  const title = ($('#tkTitle').value||'').trim();
+  if(!title){ toast('请填写任务标题','bad'); return; }
+  const did = Number($('#tkUser').value)||0;
+  if(!did){ toast('请选择设计师','bad'); return; }
+  const b = { customer_id:cid, designer_id:did, title, due_at:$('#tkDue').value||null, note:($('#tkNote').value||'').trim() };
+  const pid = Number($('#tkProj').value)||0;
+  if(pid) b.project_id = pid;
+  try{
+    await api('/design-tasks', {method:'POST', body:JSON.stringify(b)});
+    toast('已创建设计任务','ok'); S.cache.designOpen = 0; await openCust(cid, 'design');
+  }catch(e){ toast(e.message, 'bad'); }
+}
+async function taskAction(id, act){
+  try{
+    await api('/design-tasks/'+id+'/'+act, {method:'POST', body:'{}'});
+    toast('已更新','ok'); await openCust(S.cache.cust.id, 'design');
+  }catch(e){ toast(e.message, 'bad'); }
+}
+async function toggleVersions(id){
+  const el = document.getElementById('vers-'+id);
+  if(!el) return;
+  const show = el.style.display === 'none';
+  el.style.display = show ? '' : 'none';
+  S.cache.designOpen = show ? id : 0;
+  if(show) await loadVersions(id);
+}
+async function loadVersions(id){
+  const el = document.getElementById('vers-'+id);
+  const box = el && el.querySelector('.vlist');
+  if(!box) return;
+  box.innerHTML = '<p class="hint">加载中…</p>';
+  try{
+    const r = await api('/design-tasks/'+id+'/versions');
+    const rows = r.rows || [];
+    const metas = await Promise.all(rows.map(v => api('/file?key='+encodeURIComponent(v.file_key)+'&meta=1').catch(()=>null)));
+    const kind = (m) => {
+      const mime = (m && m.mime) || '', name = (m && m.name) || '';
+      if(/dwg|dxf/i.test(mime) || /\.(dwg|dxf)$/i.test(name)) return 'dwg';
+      if(mime === 'application/pdf') return 'pdf';
+      if(/^image\//.test(mime)) return 'img';
+      return 'other';
+    };
+    box.innerHTML = rows.length ? `<table><thead><tr><th>版本</th><th>文件</th><th>时间</th><th>备注</th></tr></thead><tbody>${
+      rows.map((v,i)=>{
+        const m = metas[i], href = '/api/file?key='+encodeURIComponent(v.file_key);
+        const k = kind(m);
+        const file = k==='dwg' ? `<span class="hint">${esc((m&&m.name)||'图纸文件')}</span> <a href="${href}" download>下载</a>`
+          : k==='pdf' ? `<a href="${href}" target="_blank">预览</a>`
+          : k==='img' ? `<a href="${href}" target="_blank"><img class="thumb" src="${href}" alt="方案 V${v.version}"></a>`
+          : `<a href="${href}" target="_blank">查看</a>`;
+        return `<tr><td>V${v.version}</td><td>${file}</td>
+        <td>${esc(String(v.created_at||'').replace('T',' ').slice(0,16)||'—')}</td><td>${esc(v.note||'—')}</td></tr>`;
+      }).join('')
+    }</tbody></table>` : '<p class="hint">还没有方案版本</p>';
+  }catch(e){ box.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+async function uploadVersion(tid, cid){
+  const inp = document.getElementById('vfile-'+tid);
+  const file = inp && inp.files[0];
+  if(!file){ toast('请选择方案文件','bad'); return; }
+  try{
+    toast('上传中…');
+    const fd = new FormData();
+    fd.append('file', file);
+    if(cid) fd.append('cid', String(cid));
+    const up = await api('/upload', {method:'POST', body:fd, headers:{'x-sid':S.sid||''}});
+    const noteEl = document.getElementById('vnote-'+tid);
+    await api('/design-tasks/'+tid+'/versions', {method:'POST', body:JSON.stringify({file_key:up.key, note:(noteEl?noteEl.value:'').trim()})});
+    toast('新版本已上传','ok');
+    S.cache.designOpen = tid;
+    await openCust(cid, 'design');
+  }catch(e){ toast(e.message, 'bad'); }
+}
+
 function setF(k, val){
   S.cache.listFilter = S.cache.listFilter || {};
+  S.cache.listFilterName = '';
   S.cache.listFilter[k] = val;
   clearTimeout(window.__ft);
   window.__ft = setTimeout(()=>{ if(S.tab==='list') viewList($('#view')); }, 250);
@@ -1256,7 +1651,7 @@ function person(name){
   if(!name) return '<span class="hint">—</span>';
   return '<span class="psn">'+esc(name)+'</span>';
 }
-const ROLE_TPL_OPTS = [['','默认(按角色标识)'],['sales','销售工作台'],['scheme','方案工作台'],['detail','深化工作台'],['hw','后端工作台'],['butler','交付工作台'],['finance','财务工作台'],['manager','店长/管理台']];
+const ROLE_TPL_OPTS = [['','默认(按角色标识)'],['sales','销售工作台'],['scheme','方案工作台'],['detail','深化工作台'],['hw','后端工作台'],['butler','交付工作台'],['finance','财务工作台'],['hr','人事工作台'],['manager','店长/管理台']];
 const ROLE_STG_OPTS = [['','不指定'],['sales','销售（待交接）'],['scheme','方案（方案阶段）'],['detail','深化（深化/图纸/下单）'],['hw','后端（待到货/已到货）'],['butler','交付（安装/验收）'],['owner','老板（结案）']];
 const roleOptHtml = (opts, cur) => opts.map(([v,t])=>'<option value="'+v+'" '+(v===(cur||'')?'selected':'')+'>'+esc(t)+'</option>').join('');
 function askAddRole(){
@@ -1377,7 +1772,7 @@ async function loadBk(){
 
 
 /* ================= 门店外观 ================= */
-const BRAND_HEX = { blue:'#2f6bff', green:'#0f9d58', purple:'#7c3aed', red:'#d92d20', black:'#1f2937' };
+const BRAND_HEX = { blue:C.pri, green:C.ok, purple:'#7c3aed', red:'#d92d20', black:'#1f2937' };
 function pickColor(k){
   S.cache.color = k;
   document.querySelectorAll('.swatch').forEach(b => b.classList.toggle('on', b.dataset.c === k));
@@ -1516,7 +1911,7 @@ function bellGroups(){
     sub: `${x.stage || ''}${x.owner_name ? ' · ' + x.owner_name : ''}` })) });
   if (sq.length) g.push({ t: '报价超 7 天未签', c: 'var(--warn)', items: sq.map(x => ({ id: x.id, name: x.name,
     sub: `报价 ¥${money(x.quote_amount)}${x.owner_name ? ' · ' + x.owner_name : ''}` })) });
-  if (rc.length) g.push({ t: '应收未收', c: '#7a2fd6', tab: 'pay', items: rc.map(x => ({ id: x.id, name: x.name,
+  if (rc.length) g.push({ t: '应收未收', c: C.violet, tab: 'pay', items: rc.map(x => ({ id: x.id, name: x.name,
     sub: `还差 ¥${money((x.deal_amount || 0) - (x.paid_amount || 0))}` })) });
   return g;
 }
@@ -1661,7 +2056,7 @@ async function viewProj(v){
   const pview = S.cache.projView || 'list';
   const viewSeg = `<div class="projseg">
     ${canAll ? `<div class="seg"><button class="${f.scope==='mine'?'pri':''}" onclick="S.cache.projF.scope='mine';viewProj($('#view'))">我的进行中</button><button class="${f.scope==='all'?'pri':''}" onclick="S.cache.projF.scope='all';viewProj($('#view'))">全店全部</button></div>` : ''}
-    <div class="seg"><button class="${pview==='list'?'pri':''}" onclick="S.cache.projView='list';viewProj($('#view'))">列表</button><button class="${pview==='board'?'pri':''}" onclick="S.cache.projView='board';viewProj($('#view'))">阶段看板</button></div>
+    <div class="seg"><button class="${pview==='list'?'pri':''}" onclick="S.cache.projView='list';viewProj($('#view'))">列表</button><button class="${pview==='board'?'pri':''}" onclick="S.cache.projView='board';viewProj($('#view'))">阶段看板</button><button class="${pview==='schedule'?'pri':''}" onclick="S.cache.projView='schedule';viewProj($('#view'))">安装排期</button></div>
   </div>`;
   const boardHtml = `<div class="kboard">${wf.stages.map(st => {
     const list = rows.filter(r => r.stage === st.key);
@@ -1697,11 +2092,11 @@ async function viewProj(v){
         <div><label>搜索客户 / 项目 / 参考号</label><input id="pq" value="${esc(f.q)}" placeholder="输入后回车" onkeydown="if(event.key==='Enter'){S.cache.projF.q=this.value.trim();viewProj(\$('#view'))}" onchange="S.cache.projF.q=this.value.trim();viewProj(\$('#view'))"></div>
         <div><label>阶段</label><select onchange="S.cache.projF.stage=this.value;viewProj(\$('#view'))"><option value="">全部</option>${wf.stages.map(s=>`<option value="${s.key}" ${f.stage===s.key?'selected':''}>${esc(s.name)}</option>`).join('')}</select></div>
       </div></div>`
-    + (pview === 'board' ? (rows.length ? boardHtml : emptyHtml) : emptyHtml);
+    + (pview === 'board' ? (rows.length ? boardHtml : emptyHtml) : pview === 'schedule' ? ((typeof renderScheduleSection === 'function') ? renderScheduleSection() : emptyHtml) : emptyHtml);
 }
 
 async function openProj(id){
-  openModal('<p class="hint" style="padding:6px 2px">加载中…</p>');
+  openModal(loadingBox());
   let d; try { d = await api('/projects/'+id); } catch(e){ $('#modal').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   S.cache.proj = d; await projTab(S.cache.projTab || 'info');
 }
@@ -1718,7 +2113,7 @@ async function projTab(t){
     </div>
     <div class="steps">${st.map((s,i)=>`<div class="st ${i<ci?'done':i===ci?'cur':''}"><i>${i<ci?'✓':i+1}</i>${esc(s.name)}</div>`).join('')}</div>
     <p class="hint" style="margin:6px 0 0;line-height:1.7">负责人 ${esc(p.owner_name||'—')}${p.owner_emp_status==='resigned'?'（已离职）':p.owner_emp_status==='leave'?'（已停用）':''} · 下一步 ${esc(p.next_step||'—')}${p.assignee_name?' · '+esc(p.assignee_name)+(p.assignee_status==='resigned'?'（已离职）':p.assignee_status==='leave'?'（已停用）':''):''}${p.due_date?' · 约定交付 '+esc(p.due_date):''}</p>
-    <div class="ctabs">${[['info','订单概况'],['log','进度记录',d.nodes.length],['draw','图纸与附件',d.attachments.length],['issue','问题单',d.issues.length],['accept','验收与结案',d.acceptances?d.acceptances.length:0],['hand','交接',d.handovers?d.handovers.length:0],['pay','收款',(d.payments||[]).length]].map(([k,n,c])=>`<button class="${t===k?'on':''}" onclick="projTab('${k}')">${n}${c?`<i>${c}</i>`:''}</button>`).join('')}</div>
+    <div class="ctabs">${[['info','订单概况'],['log','进度记录',d.nodes.length],['draw','图纸与附件',d.attachments.length],['issue','问题单',d.issues.length],['accept','验收与结案',d.acceptances?d.acceptances.length:0],['hand','交接',d.handovers?d.handovers.length:0],['pay','收款',(d.payments||[]).length],['prod','工厂订单']].map(([k,n,c])=>`<button class="${t===k?'on':''}" onclick="projTab('${k}')">${n}${c?`<i>${c}</i>`:''}</button>`).join('')}</div>
   </div>`;
   let body = '';
   if (t === 'info') {
@@ -1747,13 +2142,6 @@ async function projTab(t){
       </div>
       ${!canAdv&&!canEdit?'<p class="hint" style="margin:10px 0 0">当前角色没有推进或登记权限。</p>':''}
     </div>
-    <div class="card" style="margin-bottom:12px"><h3>各阶段起止 <span class="hint" style="font-weight:400">进入阶段的时间 / 离开阶段的时间（日期 时分）</span></h3>
-      ${(d.stage_times||[]).length?`<table class="mob"><thead><tr><th>阶段</th><th>开始时间</th><th>结束时间</th></tr></thead><tbody>
-        ${d.stage_times.map(s=>`<tr><td class="t" data-l="阶段"><b>${esc(s.stage_name)}</b></td>
-          <td data-l="开始时间">${esc(dtm(s.started_at))}</td>
-          <td data-l="结束时间">${s.ended_at?esc(dtm(s.ended_at)):'<span class="tag acc">进行中</span>'}</td></tr>`).join('')}
-      </tbody></table>`:emptyBox('暂无阶段记录')}
-    </div>
     ${p.stage_due_at?`<div class="card" style="margin-bottom:12px"><h3>本阶段截止 <span class="hint" style="font-weight:400">${esc(p.stage_due_at)}</span></h3>${p.stage_due_reason?`<p class="hint">调整原因：${esc(p.stage_due_reason)}</p>`:''}${active&&hasPerm('project.advance')?`<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><input id="sdDue" type="date" value="${esc(p.stage_due_at)}" style="max-width:160px"><input id="sdReason" placeholder="调整截止的原因"><button class="sm" onclick="saveStageDue(${p.id})">调整截止</button></div>`:''}</div>`:''}
     <div class="card" style="margin-bottom:12px"><h3>安装安排 <span class="hint" style="font-weight:400">师傅 / 进场时间</span></h3>
       ${p.installer_name||p.install_at ? `<p class="hint" style="margin:0 0 8px">当前：${esc(p.installer_name||'未指定师傅')} ${esc(p.installer_phone||'')}${p.install_at?' · 进场 '+esc(p.install_at):''}</p>` : '<p class="hint" style="margin:0 0 8px">尚未安排师傅和进场时间</p>'}
@@ -1765,7 +2153,7 @@ async function projTab(t){
       </div>` : ''}
     </div>
     <div class="card"><h3>记录 · ${d.nodes.length}</h3>${d.nodes.map(n=>`<div class="tl-item">
-        <div class="th"><b>${KIND[n.kind]||esc(n.kind)}</b><span>${dtm(n.created_at)} · ${esc(n.actor_name||'')}</span></div>
+        <div class="th"><b>${KIND[n.kind]||esc(n.kind)}</b><span>${dt(n.created_at)} · ${esc(n.actor_name||'')}</span></div>
         ${n.from_stage?`<p class="tc">${esc(projStage(wf,n.from_stage))} → ${esc(projStage(wf,n.to_stage))}${n.reason?` <span class="hint">（${esc(n.reason)}）</span>`:''}</p>`:''}
         ${(n.planned_at||n.done_at)?`<p class="tc">计划 ${esc(n.planned_at||'—')}${n.done_at?` · 实际完成 ${esc(n.done_at)}`:' · <span class="tag">未完成</span>'}</p>`:''}
         ${n.note?`<p class="tc">${esc(n.note)}</p>`:''}
@@ -1807,6 +2195,8 @@ async function projTab(t){
       <p class="hint" style="margin:10px 0 0">仅统计已归属本订单的收款；历史未归属收款由财务在「财务」页归属后计入。</p>
       ${(d.payments || []).length ? (d.payments || []).map(x => `<div class="tl-item"><div class="th"><b>¥${money(x.amount)}</b><span>${esc(String(x.pay_date || '').slice(0,10))} · ${esc(x.method || '')} · ${esc(x.kind || '')}</span></div>${x.note ? '<p class="tc">' + esc(x.note) + '</p>' : ''}</div>`).join('') : emptyBox('本订单暂无收款')}
     </div>`;
+  } else if (t === 'prod') {
+    body = (typeof renderProductionSection === 'function') ? renderProductionSection(p) : '<div class="card"><h3>工厂订单</h3><p class="hint">生产模块未加载</p></div>';
   } else if (t === 'accept') {
     const acs = d.acceptances || [];
     const canAcc = (hasPerm('project.edit') || hasPerm('project.close')) && active;
@@ -1989,7 +2379,7 @@ function renderFeedCard(){
       <button class="sm pri" onclick="openEventsAll()">查看全部</button>
       <button class="sm ghost" onclick="toggleFeed()">${open?'收起':'展开'}</button>
     </span></h3>
-    <div class="feed" id="feed" style="${open?'':'display:none'}"><p class="hint">加载中…</p></div></div>`;
+    <div class="feed" id="feed" style="${open?'':'display:none'}">${loadingBox()}</div></div>`;
 }
 function toggleFeed(){ S.cache.feedOpen = S.cache.feedOpen === false; const f=document.getElementById('feed'); const card=document.getElementById('feedCard'); if(f){ f.style.display = S.cache.feedOpen ? '' : 'none'; } const b=card&&card.querySelector('h3 button'); if(b) b.textContent = S.cache.feedOpen ? '收起' : '展开'; }
 let FEED_TIMER=null, FEED_SINCE=0;
@@ -2025,7 +2415,21 @@ const HOME_RECIPE = {
   hw:       { order:['overdue','issue','proj'], projKw:['到货','发货','下单'], projTitle:'待跟进的到货/下单', issueTitle:'五金/补件问题' },
   butler:   { order:['overdue','overdueProj','review','proj','issue','submitted'], projTitle:'待我送装/验收', issueTitle:'待我处理的售后', reviewTitle:'待我复核', submittedTitle:'我提交的售后' },
   finance:  { order:['overdue'] },
+  hr:       { order:[] },
 };
+/* 人事工作台：只用员工档案数据（不碰客户/经营数据），组件随后续阶段补充 */
+async function renderHrHome(v){
+  let r; try{ r = await api('/employees'); }catch(e){ return; }
+  if(S.tab!=='home') return;
+  const rows = r.rows || [];
+  const active = rows.filter(e=>e.status==='active').length, noAcc = rows.filter(e=>!e.has_account).length, other = rows.length - active;
+  const kpi = (l, n) => `<div class="kpi"><div class="l">${l}</div><div class="v">${n}</div></div>`;
+  const wrap = document.createElement('div');
+  wrap.innerHTML = `<div class="card" style="margin-top:12px"><h3>人事概览 <span class="hint" style="font-weight:400">员工档案实时统计，不含客户与经营数据</span></h3>
+    <div class="kpis" style="margin:0">${kpi('在职员工', active)}${kpi('离职 / 停用', other)}${kpi('未开通账号', noAcc)}</div>
+    <div style="margin-top:14px"><button class="sm pri" onclick="go('admin')">人员管理</button></div></div>`;
+  v.appendChild(wrap);
+}
 async function renderWorkbench(){
   let w; try{ w=await api('/workbench'); }catch(e){ return ''; }
   const role = S.me.role || 'sales';
@@ -2041,17 +2445,17 @@ async function renderWorkbench(){
   const finFn=f=>`<div class="ti" onclick="go('finance')"><b>${esc(f.cname||'')} · ${esc(f.name)}</b><span>合同 ¥${money(f.contract_amount)} · 已收 ¥${money(f.paid)} · 欠 ¥${money((f.contract_amount||0)-(f.paid||0))}</span></div>`;
   const refundFn=r=>`<div class="ti" onclick="go('finance')"><b>${esc(r.customer_name||'')}${r.project_name?' · '+esc(r.project_name):''}</b><span>退款 ¥${money(r.amount)} · ${esc(r.reason||'')} · ${esc(r.requested_name||'')}</span></div>`;
   const pool = {
-    helper:      sec('我协同的售后', '#7a2fd6', w.helperIssues, issueFn),
-    handovers:   sec('待我确认的交接', '#2f6bff', w.handoversPending, handoverFn),
+    helper:      sec('我协同的售后', C.violet, w.helperIssues, issueFn),
+    handovers:   sec('待我确认的交接', C.pri, w.handoversPending, handoverFn),
     transfers:   sec('待我确认的转交', '#0d9488', w.transfers, transferFn),
-    refunds:     sec('待审批退款', '#dc3227', w.refundsPending, refundFn),
+    refunds:     sec('待审批退款', C.bad, w.refundsPending, refundFn),
     finance:     sec('待收款/对账', '#0d9488', w.finance, finFn),
-    overdue:     sec('逾期待处理', '#dc3227', w.overdue, issueFn),
-    overdueProj: sec('逾期未完成的计划', '#dc3227', w.overdueProjects, projFn),
-    proj:        sec(rec.projTitle||'待推进的交付', '#2f6bff', projRows, projFn),
-    issue:       sec(rec.issueTitle||'待处理工单', '#d97706', w.issues, issueFn),
-    review:      sec(rec.reviewTitle||'待我复核', '#7a2fd6', w.review, issueFn),
-    pending:     sec('待派单', '#dc3227', w.pending, issueFn),
+    overdue:     sec('逾期待处理', C.bad, w.overdue, issueFn),
+    overdueProj: sec('逾期未完成的计划', C.bad, w.overdueProjects, projFn),
+    proj:        sec(rec.projTitle||'待推进的交付', C.pri, projRows, projFn),
+    issue:       sec(rec.issueTitle||'待处理工单', C.warn, w.issues, issueFn),
+    review:      sec(rec.reviewTitle||'待我复核', C.violet, w.review, issueFn),
+    pending:     sec('待派单', C.bad, w.pending, issueFn),
     submitted:   sec(rec.submittedTitle||'我提交的', '#0d9488', w.submitted, issueFn),
   };
   const blocks = (pool.helper||'') + (pool.handovers||'') + (pool.transfers||'') + (pool.refunds||'') + (pool.finance||'') + rec.order.map(k=>pool[k]).filter(Boolean).join('');
@@ -2060,6 +2464,9 @@ async function renderWorkbench(){
 
 /* ================= 人事档案 ================= */
 function empList(){ return S.cache.employees||[]; }
+/* 数据范围（规划 17.3）：all 全店 / users 指定人员 / team 所属团队 / dept 所属部门 / self 仅本人 */
+const SCOPE_NAME = { all: '全店', users: '指定人员', team: '所属团队', dept: '所属部门', self: '仅本人' };
+function empScopePick(){ const el=$('#eaUsers'); if(el) el.style.display=$('#eaScope').value==='users'?'block':'none'; }
 async function empEdit(id){
   const e = id ? empList().find(x=>x.id===id) : null;
   const mgrOpts = empList().filter(x=>!e||x.id!==e.id).map(x=>`<option value="${x.id}" ${e&&e.manager_id===x.id?'selected':''}>${esc(x.name)}（${esc(x.employee_no)}）</option>`).join('');
@@ -2085,16 +2492,30 @@ async function empSave(id){
 async function empAccount(id){
   const e = empList().find(x=>x.id===id); if(!e) return;
   const roles = S.rolesMeta||[]; const cur = new Set(e.roles||[]);
+  // 数据范围：指定人员时列出其它在职、已开通账号的人员（/assignees 已排除离职与 admin）
+  const sc = e.data_scope||'self', fixedAll = sc==='all';
+  let people=[]; if(!fixedAll){ try{ people=(await api('/assignees')).rows.filter(x=>x.id!==e.user_id); }catch(err){} }
   openModal(`<div class="mhead"><h3>${e.has_account?'账号与角色':'开通账号'} · ${esc(e.name)}</h3></div>
     ${e.has_account?'':`<label>登录账号 *</label><input id="eaUser" placeholder="拼音，如 zhaoliu" autocapitalize="none">`}
     <label>${e.has_account?'修改密码（留空不改）':'初始密码 *'}</label><input id="eaPw" placeholder="至少 6 位" value="${e.has_account?'':'123456'}">
     <label style="margin-top:10px">系统角色（可多选）</label>
     <div style="display:flex;gap:8px;flex-wrap:wrap">${roles.map(r=>`<label class="tag" style="cursor:pointer"><input type="checkbox" class="eaRole" value="${r.key}" ${cur.has(r.key)?'checked':''} style="width:auto;margin-right:4px">${esc(r.name)}</label>`).join('')}</div>
+    <label style="margin-top:10px">数据范围</label>
+    <select id="eaScope" onchange="empScopePick()" ${fixedAll?'disabled':''}>${fixedAll?'<option>全店（由角色「看全店客户」权限决定）</option>':['self','team','dept','users'].map(k=>`<option value="${k}" ${sc===k?'selected':''}>${SCOPE_NAME[k]}</option>`).join('')}</select>
+    <div class="hint" style="margin-top:4px;line-height:1.6">所属团队 / 部门由角色的「看团队数据」「看部门数据」权限决定；指定人员 = 本人 + 所选人员名下的客户，不再叠加团队 / 部门。</div>
+    <div id="eaUsers" style="display:${sc==='users'?'block':'none'};margin-top:8px;max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">${people.map(x=>`<label class="tag" style="cursor:pointer;max-width:100%"><input type="checkbox" class="eaUser" value="${x.id}" ${(e.scope_user_ids||[]).includes(x.id)?'checked':''} style="width:auto;margin-right:4px">${esc(x.name)}${x.department?` · ${esc(x.department)}`:''}</label>`).join('')||'<span class="hint">没有其它在职人员可选</span>'}</div>
+    </div>
     <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="empAccountSave(${id})">保存</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
 }
 async function empAccountSave(id){
   const e = empList().find(x=>x.id===id); if(!e) return;
   const body = { roles: [...document.querySelectorAll('.eaRole:checked')].map(x=>x.value) };
+  const sel = $('#eaScope');
+  if(sel && !sel.disabled){
+    body.data_scope = sel.value;
+    if(body.data_scope==='users'){ body.scope_user_ids=[...document.querySelectorAll('.eaUser:checked')].map(x=>Number(x.value)); if(!body.scope_user_ids.length){ toast('指定人员范围至少选择一人','bad'); return; } }
+  }
   const pw = $('#eaPw').value; if(pw) body.password = pw;
   if(!e.has_account){ body.username = $('#eaUser').value.trim(); }
   try{ await api('/employees/'+id+'/account',{method:'POST',body:JSON.stringify(body)}); toast('已保存','ok'); closeModal(); viewAdmin($('#view')); }
@@ -2224,8 +2645,31 @@ async function saveClosePrep(id){
 }
 
 /* ================= 财务 ================= */
+const FIN_TABS = [['overview','总览'],['receivables','应收账款'],['recon','收款对账'],['refunds','退款报表']];
+function finTabsHtml(active){
+  return `<div class="ctabs" style="margin:0 0 16px;flex-wrap:wrap">${FIN_TABS.map(([k,n]) => `<button class="${active===k?'on':''}" onclick="S.cache.finTab='${k}';viewFinance($('#view'))">${n}</button>`).join('')}</div>`;
+}
+function finHead(active){ return phead('财务', '应收 / 收款 / 退款（最小可见字段）') + finTabsHtml(active); }
+function finMonthRange(){
+  const n = new Date(), p = x => String(x).padStart(2, '0');
+  const y = n.getFullYear(), m = n.getMonth();
+  return { from: `${y}-${p(m+1)}-01`, to: `${y}-${p(m+1)}-${p(new Date(y, m+1, 0).getDate())}` };
+}
+function finRangeBar(key){
+  const f = S.cache[key] || {};
+  return `<div class="rangebar${(f.from||f.to)?' on':''}" style="margin:0 0 12px">
+    <span class="rb-k">区间</span>
+    <input type="date" value="${esc(f.from||'')}" onchange="S.cache.${key}.from=this.value;viewFinance($('#view'))"> 至
+    <input type="date" value="${esc(f.to||'')}" onchange="S.cache.${key}.to=this.value;viewFinance($('#view'))">
+    ${(f.from||f.to)?`<button class="sm ghost" onclick="S.cache.${key}.from='';S.cache.${key}.to='';viewFinance($('#view'))">清除</button>`:''}
+  </div>`;
+}
 async function viewFinance(v){
-  v.innerHTML = '<p class="hint">加载中…</p>';
+  const tab = FIN_TABS.some(([k]) => k === S.cache.finTab) ? S.cache.finTab : 'overview';
+  if (tab === 'receivables') return viewFinReceivables(v);
+  if (tab === 'recon') return viewFinRecon(v);
+  if (tab === 'refunds') return viewFinRefunds(v);
+  v.innerHTML = loadingBox();
   let d; try{ d = await api('/finance/overview' + (S.cache.finUnQ ? ('?un_q=' + encodeURIComponent(S.cache.finUnQ)) : '')); }catch(e){ v.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   S.cache.finUn = { rows: d.unassigned || [], total: d.unassigned_total || { count: (d.unassigned || []).length, amount: 0 } };
   const canApprove = hasPerm('finance.approve'), canReq = hasPerm('finance.refund') || canApprove;
@@ -2252,12 +2696,12 @@ async function viewFinance(v){
       ${r.status==='pending'&&canApprove?`<button class="sm pri" onclick="finRefundAct(${r.id},'approve')">批准</button><button class="sm danger" onclick="finRefundAct(${r.id},'reject')">拒绝</button>`:''}
       ${r.status==='approved'&&(canApprove||canReq)?`<button class="sm pri" onclick="finRefundAct(${r.id},'execute')">执行退款</button>`:''}
     </span></td></tr>`;
-  v.innerHTML = phead('财务', '应收 / 收款 / 退款（最小可见字段）')
+  v.innerHTML = finHead('overview')
     + `<div class="kpis">
-      ${kpiCard(m2(sm.contracts), '合同总额', KIC.quote, '#2f6bff', '#eef4ff')}
-      ${kpiCard(m2(sm.paid), '已收款', KIC.cash, '#0c9d3f', '#e8f8ee')}
-      ${kpiCard(m2(sm.balance), '欠款', KIC.warn, '#dc3227', '#fff0ee')}
-      ${kpiCard((sm.pendingRefunds||0)+(sm.approvedRefunds||0), '待处理退款', KIC.deal, '#d97706', '#fff5e6')}
+      ${kpiCard(m2(sm.contracts), '合同总额', KIC.quote, C.pri, C.priSoft)}
+      ${kpiCard(m2(sm.paid), '已收款', KIC.cash, C.ok, C.okSoft)}
+      ${kpiCard(m2(sm.balance), '欠款', KIC.warn, C.bad, C.badSoft)}
+      ${kpiCard((sm.pendingRefunds||0)+(sm.approvedRefunds||0), '待处理退款', KIC.deal, C.warn, C.warnSoft)}
     </div>
     <div class="card" id="finUnCard" style="margin-bottom:12px"><h3>未归属收款 <span class="hint" style="font-weight:400">共 ${(S.cache.finUn.total.count||0)} 笔 · ¥${money(S.cache.finUn.total.amount||0)}，历史收款未关联订单，不自动猜测，请明确归属</span></h3>
       <div class="finbar"><input id="finUnQ" value="${esc(S.cache.finUnQ||'')}" placeholder="搜索客户 / 类别 / 方式 / 备注（回车）" onkeydown="if(event.key==='Enter'){S.cache.finUnQ=this.value.trim();viewFinance($('#view'))}">
@@ -2269,6 +2713,108 @@ async function viewFinance(v){
       <div class="logwrap"><table class="mob"><thead><tr><th>客户/订单</th><th>金额</th><th>原因</th><th>状态</th><th>操作</th></tr></thead><tbody>${d.refunds.map(rfRow).join('')}</tbody></table></div></div>`:''}
     <div class="card"><h3>订单应收 <span class="hint" style="font-weight:400">${(d.projects||[]).length} 单</span></h3>
       ${(d.projects||[]).length?`<div class="logwrap"><table class="mob"><thead><tr><th>客户/订单</th><th>合同额</th><th>已收</th><th>欠款</th><th>操作</th></tr></thead><tbody>${d.projects.map(projRow).join('')}</tbody></table></div>`:emptyBox('还没有交付项目')}
+    </div>`;
+}
+/* 应收账款：合同额 / 已收 / 未收 / 逾期额 + 账龄，支持只看逾期与负责人筛选 */
+async function viewFinReceivables(v){
+  v.innerHTML = loadingBox();
+  const f = S.cache.finAr = S.cache.finAr || { overdue: 0, owner: 0 };
+  const qs = new URLSearchParams();
+  if (f.overdue) qs.set('overdue_only', '1');
+  if (f.owner) qs.set('owner_id', f.owner);
+  let d, owners = [];
+  try {
+    d = await api('/finance/receivables' + (qs.toString() ? '?' + qs.toString() : ''));
+    owners = (await api('/owners').catch(() => ({ rows: [] }))).rows || [];
+  } catch(e){ v.innerHTML = finHead('receivables') + `<div class="err">${esc(e.message)}</div>`; return; }
+  const t = d.totals || { contract_amount: 0, paid: 0, unpaid: 0, overdue_amount: 0 };
+  const rows = d.rows || [];
+  const m2 = n => '¥' + money(n || 0);
+  const AGING = { '未约定': 'p1', '0-30': 'p3', '31-60': 's2', '61-90': 'p4', '90+': 'risk' };
+  const rowHtml = r => `<tr style="--sc:#2f6bff">
+    <td class="t" data-l="客户 / 项目"><b>${esc(r.customer_name)} · ${esc(r.project_name)}</b><span class="sub">${esc(r.customer_code||'')}${r.stage?' · '+esc(r.stage):''}${r.base_date?' · 基准日 '+esc(r.base_date)+'（'+esc(r.base_source||'')+'）':''}</span></td>
+    <td data-l="合同额">${m2(r.contract_amount)}</td>
+    <td data-l="已收">${m2(r.paid)}</td>
+    <td data-l="未收"><b style="${r.unpaid>0?'color:var(--bad)':''}">${m2(r.unpaid)}</b></td>
+    <td data-l="账龄"><span class="tag ${AGING[r.aging]||'p1'}">${esc(r.aging||'未约定')}</span></td>
+    <td data-l="逾期天数">${r.overdue_days>0?`<span style="color:var(--bad)"><b>${r.overdue_days}</b> 天</span>`:'—'}</td>
+    <td data-l="负责人">${esc(r.owner_name||'—')}</td>
+  </tr>`;
+  v.innerHTML = finHead('receivables')
+    + `<div class="finbar" style="margin-bottom:12px">
+      <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:12.5px;color:var(--fg2);white-space:nowrap"><input type="checkbox" ${f.overdue?'checked':''} onchange="S.cache.finAr.overdue=this.checked?1:0;viewFinance($('#view'))" style="flex:0 0 auto;width:16px;height:16px;min-width:0;margin:0;accent-color:var(--acc)">只看逾期</label>
+      <select style="flex:0 1 200px;max-width:220px" onchange="S.cache.finAr.owner=Number(this.value)||0;viewFinance($('#view'))"><option value="0">全部负责人</option>${owners.map(o=>`<option value="${o.id}"${Number(f.owner)===Number(o.id)?' selected':''}>${esc(o.name)}</option>`).join('')}</select>
+      <span class="hint" style="margin-left:auto">${rows.length} 个项目</span>
+    </div>
+    <div class="kpis">
+      ${kpiCard(m2(t.contract_amount), '合同额', KIC.quote, C.pri, C.priSoft)}
+      ${kpiCard(m2(t.paid), '已收', KIC.cash, C.ok, C.okSoft)}
+      ${kpiCard(m2(t.unpaid), '未收', KIC.warn, C.warn, C.warnSoft)}
+      ${kpiCard(m2(t.overdue_amount), '逾期额', KIC.warn, C.bad, C.badSoft)}
+    </div>
+    <div class="card"><h3>应收账款 <span class="hint" style="font-weight:400">账龄自验收 / 安装 / 到期基准日起算</span></h3>
+      ${rows.length?`<div class="logwrap"><table class="mob"><thead><tr><th>客户 / 项目</th><th>合同额</th><th>已收</th><th>未收</th><th>账龄</th><th>逾期天数</th><th>负责人</th></tr></thead><tbody>${rows.map(rowHtml).join('')}</tbody></table></div>`:emptyBox('当前筛选下没有应收记录')}
+    </div>`;
+}
+/* 收款对账：区间收款合计 vs 客户累计已收，只列不一致客户 */
+async function viewFinRecon(v){
+  v.innerHTML = loadingBox();
+  const f = S.cache.finRc = S.cache.finRc || finMonthRange();
+  const qs = new URLSearchParams();
+  if (f.from) qs.set('from', f.from);
+  if (f.to) qs.set('to', f.to);
+  let d; try{ d = await api('/finance/reconciliation' + (qs.toString() ? '?' + qs.toString() : '')); }catch(e){ v.innerHTML = finHead('recon') + `<div class="err">${esc(e.message)}</div>`; return; }
+  const rows = d.rows || [], t = d.totals || { count: 0, pay_sum: 0, paid_amount: 0, diff: 0 };
+  const m2 = n => '¥' + money(n || 0);
+  const diffHtml = n => `<b style="color:${n>0?'var(--bad)':(n<0?'var(--ok)':'var(--fg)')}">${n>0?'+':''}${m2(n)}</b>`;
+  const rowHtml = r => `<tr style="--sc:#0ea5e9">
+    <td class="t" data-l="客户"><b>${esc(r.customer_name)}</b><span class="sub">${esc(r.customer_code||'')}</span></td>
+    <td data-l="区间收款合计">${m2(r.pay_sum)}</td>
+    <td data-l="客户累计已收">${m2(r.paid_amount)}</td>
+    <td data-l="差额">${diffHtml(r.diff)}</td>
+  </tr>`;
+  v.innerHTML = finHead('recon') + finRangeBar('finRc')
+    + `<div class="card"><h3>收款对账 <span class="hint" style="font-weight:400">区间内收款合计 vs 客户累计已收，仅列出不一致客户</span></h3>
+      <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;color:var(--mut);margin:0 0 10px">
+        <span>客户 <b style="color:var(--fg)">${t.count||0}</b></span>
+        <span>区间收款合计 <b style="color:var(--fg)">${m2(t.pay_sum)}</b></span>
+        <span>累计已收 <b style="color:var(--fg)">${m2(t.paid_amount)}</b></span>
+        <span>差额 ${diffHtml(t.diff)}</span>
+      </div>
+      ${rows.length?`<div class="logwrap"><table class="mob"><thead><tr><th>客户</th><th>区间收款合计</th><th>客户累计已收</th><th>差额</th></tr></thead><tbody>${rows.map(rowHtml).join('')}</tbody></table></div>`:emptyBox('区间内全部一致')}
+    </div>`;
+}
+/* 退款报表：状态合计小卡 + 区间退款明细 */
+async function viewFinRefunds(v){
+  v.innerHTML = loadingBox();
+  const f = S.cache.finRf = S.cache.finRf || finMonthRange();
+  const qs = new URLSearchParams();
+  if (f.from) qs.set('from', f.from);
+  if (f.to) qs.set('to', f.to);
+  let d; try{ d = await api('/finance/refunds' + (qs.toString() ? '?' + qs.toString() : '')); }catch(e){ v.innerHTML = finHead('refunds') + `<div class="err">${esc(e.message)}</div>`; return; }
+  const rows = d.rows || [], bs = d.by_status || {};
+  const m2 = n => '¥' + money(n || 0);
+  const stCard = (st, label, ic, color, bg) => { const b = bs[st] || { count: 0, amount: 0 }; return kpiCard(String(b.count||0), `${label} · ${m2(b.amount)}`, ic, color, bg); };
+  const RF = { pending: ['待审批','s2'], approved: ['已批准','ok'], rejected: ['已驳回','risk'], executed: ['已执行','acc'], cancelled: ['已取消','p1'] };
+  const rowHtml = r => {
+    const st = RF[r.status] || [r.status||'—', 'p1'];
+    return `<tr style="--sc:#7a2fd6">
+    <td class="t" data-l="客户 / 订单"><b>${esc(r.customer_name||'')}${r.project_name?' · '+esc(r.project_name):''}</b></td>
+    <td data-l="金额">${m2(r.amount)}</td>
+    <td data-l="原因">${esc(r.reason||'—')}</td>
+    <td data-l="状态"><span class="tag ${st[1]}">${esc(st[0])}</span></td>
+    <td data-l="申请人 / 时间">${esc(r.requested_name||'—')}<span class="sub">${esc(dt(r.requested_at||r.created_at))}</span></td>
+    <td data-l="审批人 / 备注">${r.approved_name?esc(r.approved_name):'—'}${r.approve_note?`<span class="sub">${esc(r.approve_note)}</span>`:''}</td>
+  </tr>`; };
+  v.innerHTML = finHead('refunds') + finRangeBar('finRf')
+    + `<div class="kpis">
+      ${stCard('pending', '待审批', KIC.warn, C.warn, C.warnSoft)}
+      ${stCard('approved', '已批准', KIC.deal, C.ok, C.okSoft)}
+      ${stCard('rejected', '已驳回', KIC.warn, C.bad, C.badSoft)}
+      ${stCard('executed', '已执行', KIC.cash, C.pri, C.priSoft)}
+    </div>
+    <div class="card"><h3>退款记录 <span class="hint" style="font-weight:400">共 ${rows.length} 笔 · ¥${money((d.totals||{}).amount||0)}</span></h3>
+      ${rows.length?`<div class="logwrap"><table class="mob"><thead><tr><th>客户 / 订单</th><th>金额</th><th>原因</th><th>状态</th><th>申请人 / 时间</th><th>审批人 / 备注</th></tr></thead><tbody>${rows.map(rowHtml).join('')}</tbody></table></div>`:emptyBox('所选区间内没有退款记录')}
     </div>`;
 }
 function finUnTableHtml(){
@@ -2363,15 +2909,16 @@ function openMoreNav(){
   const tabs = navTabs();
   const rest = tabs.length > 4 ? tabs.slice(4) : [];
   openModal(`<div class="mhead"><h3>更多</h3><button class="ghost" style="flex:0 0 auto;width:36px;height:36px;padding:0;border-radius:9px;color:var(--mut);font-size:16px;line-height:1" onclick="closeModal()">✕</button></div>
-    <div style="display:flex;flex-direction:column;gap:8px">${rest.map(([k,n])=>`<button class="sm" style="text-align:left" onclick="closeModal();go('${k}')">${esc(n)}</button>`).join('')}</div>`);
+    <div style="display:flex;flex-direction:column;gap:8px">${rest.map(([k,n])=>`<button class="sm" style="text-align:left" onclick="closeModal();go('${k}')">${esc(n)}</button>`).join('')}<button class="sm ghost" style="text-align:left;color:var(--bad)" onclick="closeModal();doLogout()">退出登录</button></div>`);
 }
 
 /* ================= 全部动态 ================= */
 let EV_ALL = { rows: [], oldest: 0, hasMore: true };
+function resetAppCaches(){ EV_ALL = { rows: [], oldest: 0, hasMore: true }; }
 async function openEventsAll(){
   openModal(`<div class="mhead"><h3>订单实时动态 <span class="hint" style="font-weight:400">按时间倒序 · 可见范围随权限</span></h3>
     <button class="ghost" style="flex:0 0 auto;width:36px;height:36px;padding:0;border-radius:9px;color:var(--mut);font-size:16px;line-height:1" onclick="closeModal()">✕</button></div>
-    <div id="evAllList" class="feed" style="max-height:60vh"><p class="hint">加载中…</p></div>
+    <div id="evAllList" class="feed" style="max-height:60vh">${loadingBox()}</div>
     <div style="margin-top:10px" id="evAllMore"></div>`);
   await eventsAllMore(true);
 }
@@ -2392,7 +2939,7 @@ async function eventsAllMore(reset){
 
 /* ================= 售后（问题单）总览 ================= */
 async function viewIssues(v){
-  v.innerHTML = '<p class="hint">加载中…</p>';
+  v.innerHTML = loadingBox();
   const f = S.cache.issF = S.cache.issF || { status: 'open', type: '', assignee: '', helper: '', overdue: '', q: '', from: '', to: '', page: 0, scope: 'all' };
   const canAll = hasPerm('issue.view_all');
   if (!canAll) f.scope = 'mine';
@@ -2409,32 +2956,32 @@ async function viewIssues(v){
   const userOpts = (extra) => extra.concat(assignees.map(u => [u.id, u.name + (u.position ? '（'+u.position+'）' : '')]));
   const kpi = (val, label, color, bg) => kpiCard(val, label, KIC.warn, color, bg);
   const statsHtml = stats ? `<div class="kpis">
-      ${kpi(stats.open, '未关闭', '#2f6bff', '#eef4ff')}
-      ${kpi(stats.overdue, '逾期', '#dc3227', '#fff0ee')}
-      ${kpi(stats.byStatus.review, '待复核', '#7a2fd6', '#f3e9ff')}
-      ${kpi(stats.byStatus.pending, '待派单', '#d97706', '#fff5e6')}
-      ${kpi(stats.closed, '已关闭', '#0c9d3f', '#e8f8ee')}
+      ${kpi(stats.open, '未关闭', C.pri, C.priSoft)}
+      ${kpi(stats.overdue, '逾期', C.bad, C.badSoft)}
+      ${kpi(stats.byStatus.review, '待复核', C.violet, C.violetSoft)}
+      ${kpi(stats.byStatus.pending, '待派单', C.warn, C.warnSoft)}
+      ${kpi(stats.closed, '已关闭', C.ok, C.okSoft)}
       ${kpi(stats.closedRate + '%', '关闭率', '#0d9488', '#e6fffb')}
       ${kpi(stats.avgCloseHours + 'h', '平均处理时长', '#475467', '#f2f4f7')}
     </div>
     <div class="two" style="margin-top:12px">
       <div class="card"><h3>按类型 <span class="hint" style="font-weight:400">未关闭 / 逾期</span></h3>
-        ${(stats.byType||[]).map(t => `<div class="chips" style="margin:4px 0"><span class="chip">${esc(t.type)} <b>${t.n}</b> · 未关 <b style="color:${t.open?'#dc3227':'#0c9d3f'}">${t.open}</b>${t.overdue?' · 逾期 '+t.overdue:''}</span></div>`).join('') || '<p class="hint">暂无</p>'}</div>
+        ${(stats.byType||[]).map(t => `<div class="chips" style="margin:4px 0"><span class="chip">${esc(t.type)} <b>${t.n}</b> · 未关 <b style="color:${t.open?C.bad:C.ok}">${t.open}</b>${t.overdue?' · 逾期 '+t.overdue:''}</span></div>`).join('') || '<p class="hint">暂无</p>'}</div>
       <div class="card"><h3>按主责（交付） <span class="hint" style="font-weight:400">未关闭 / 已关闭 / 逾期</span></h3>
-        ${(stats.byAssignee||[]).map(t => `<div class="chips" style="margin:4px 0"><span class="chip">${esc(t.name)} <b>${t.n}</b> · 未关 <b style="color:${t.open?'#dc3227':'#0c9d3f'}">${t.open}</b> · 已关 ${t.closed}${t.overdue?' · 逾期 '+t.overdue:''}</span></div>`).join('') || '<p class="hint">暂无</p>'}</div>
+        ${(stats.byAssignee||[]).map(t => `<div class="chips" style="margin:4px 0"><span class="chip">${esc(t.name)} <b>${t.n}</b> · 未关 <b style="color:${t.open?C.bad:C.ok}">${t.open}</b> · 已关 ${t.closed}${t.overdue?' · 逾期 '+t.overdue:''}</span></div>`).join('') || '<p class="hint">暂无</p>'}</div>
     </div>
     ${(stats.byHelper||[]).length?`<div class="card" style="margin-top:12px"><h3>按协同（后端/深化/方案） <span class="hint" style="font-weight:400">协同数量 / 未关闭 / 逾期</span></h3>
-      ${stats.byHelper.map(t => `<div class="chips" style="margin:4px 0"><span class="chip">${esc(t.name)} <b>${t.n}</b> · 未关 <b style="color:${t.open?'#dc3227':'#0c9d3f'}">${t.open}</b>${t.overdue?' · 逾期 '+t.overdue:''}</span></div>`).join('')}</div>`:''}
+      ${stats.byHelper.map(t => `<div class="chips" style="margin:4px 0"><span class="chip">${esc(t.name)} <b>${t.n}</b> · 未关 <b style="color:${t.open?C.bad:C.ok}">${t.open}</b>${t.overdue?' · 逾期 '+t.overdue:''}</span></div>`).join('')}</div>`:''}
   ` : '';
   const rowsHtml = rows.length ? `<div class="logwrap"><table class="mob"><thead><tr><th>客户 / 订单</th><th>问题</th><th>类型</th><th>状态</th><th>主责</th><th>协同</th><th>截止</th><th>提报</th><th>操作</th></tr></thead><tbody>
     ${rows.map(r => {
       const late = r.status !== 'closed' && r.due_at && dt(r.due_at) < today;
-      return `<tr style="--sc:${r.status==='closed'?'#c9cdd4':(late?'#dc3227':'#2f6bff')}">
+      return `<tr style="--sc:${r.status==='closed'?'#c9cdd4':(late?C.bad:C.pri)}">
         <td class="t" data-l="客户/订单"><b>${esc(r.cname||'')} · ${esc(r.project_name||'')}</b></td>
         <td data-l="问题">${esc(r.descr||'')}</td>
         <td data-l="类型"><span class="tag acc">${esc(r.type)}</span></td>
         <td data-l="状态"><span class="tag ${isStCls(r.status)}">${IS_STATUS[r.status]||esc(r.status)}</span></td>
-        <td data-l="主责">${esc(r.assignee_name||'未派单')}</td>
+        <td data-l="主责">${esc(r.assignee_name||'未派单')}${r.assignee_position?` <span class="hint">${esc(r.assignee_position)}</span>`:''}</td>
         <td data-l="协同">${esc(r.helper_name||'—')}</td>
         <td data-l="截止">${r.due_at?`<span class="tag ${late?'risk':''}">${esc(dt(r.due_at))}${late?' 逾期':''}</span>`:'—'}</td>
         <td data-l="提报">${esc(r.created_name||'')}</td>

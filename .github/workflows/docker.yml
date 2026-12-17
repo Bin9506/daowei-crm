@@ -52,4 +52,23 @@ jobs:
       - run: node scripts/smoke_p0p1.mjs
       - run: node scripts/smoke_fixes.mjs
       - run: node scripts/smoke_aftersales.mjs
+      - run: node scripts/smoke_regress.mjs
+      - run: node scripts/smoke_stats.mjs
+      - run: node scripts/smoke_perms2.mjs
+      - run: node scripts/smoke_contracts.mjs
+      - run: node scripts/smoke_design.mjs
+      - run: node scripts/smoke_upload.mjs
+      - run: node scripts/smoke_perms3.mjs
+      - run: node scripts/smoke_finance2.mjs
+      - run: node scripts/smoke_production.mjs
+      - run: node scripts/smoke_quote_sheets.mjs
+      - run: node scripts/smoke_timeline.mjs
+      - run: node scripts/smoke_channels.mjs
+      - run: node scripts/smoke_schedule.mjs
+      - run: node scripts/smoke_tasks.mjs
+      - run: node scripts/smoke_scope_users.mjs
+      - name: Browser E2E (真实 Chrome 走全流程)
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: node scripts/e2e_browser.mjs
       - run: node scripts/verify_perms.mjs
