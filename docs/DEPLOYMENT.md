@@ -5,7 +5,17 @@
 - 数据目录 `DATA_DIR`（默认 ./data），备份目录 `BACKUP_DIR`（默认 ./backups），端口 8787
 - 启动时自动执行 `migrations/NNN_*.sql` 中未跑过的迁移（按 `PRAGMA user_version`），可重复执行
 
-## 本机 Docker（当前实际方式）
+## 正式站 robin95.qzz.io（Cloudflare Worker + D1，2026-12-17 核实）
+- 正式站由 Worker `store-crm` 提供（`wrangler.toml`：custom_domain robin95.qzz.io、D1 `keflow-db`、静态资源 `public/`），**不是**本机 Docker 容器。
+- 发布步骤：
+  1. 代码合入 `main`（本机 `C:\Users\Robin\home\keflow`），冒烟 + e2e 全过。
+  2. 备份 D1：`npx wrangler d1 export keflow-db --remote --output backups/d1-pre-<时间>.sql`。
+  3. 迁移按序手动执行：`npx wrangler d1 execute keflow-db --remote --file=migrations/NNN_xxx.sql`（D1 不支持 `PRAGMA user_version`，不能用 `--command` 跑 PRAGMA）。
+  4. `npx wrangler deploy`，看到 `robin95.qzz.io (custom domain)` 与新的 Version ID。
+  5. 验证：`https://robin95.qzz.io/` 返回新 `app.js?v=`、新脚本 200、`/api/health` ok、`/api/me` 未登录 401；如边缘缓存仍是旧 HTML，用 Cloudflare API 对 zone `robin95.qzz.io` 做 purge_cache。
+- 回滚：`npx wrangler rollback`（或重新 `wrangler deploy` 上一个提交）；迁移均为增量，旧代码可忽略新表。
+
+## 本机 Docker（本地运行 / 验收用，不是正式站）
 ```powershell
 cd C:\Users\Robin\home\keflow-v2          # 或当前发布分支的 worktree
 docker compose up -d --build                 # 镜像 keflow:latest，容器 keflow，端口 8787
