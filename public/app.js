@@ -796,10 +796,23 @@ async function openCust(id, tab){
   openModal(loadingBox());
   let c;
   try{ c = (await api('/customers/'+id)).customer; }catch(e){ $('#modal').innerHTML=`<div class="err">${esc(e.message)}</div>`; return; }
+  const prev = S.cache.cust;
   S.cache.cust = c;
+  if(!prev || prev.id !== c.id) S.cache.designOpen = 0;
+  await loadCustExtra(c.id);
   if(tab) S.cache.custTab = tab;
   const keep = S.cache.custTab && S.cache.custTab !== 'new' ? S.cache.custTab : 'overview';
   await custTab(keep);
+}
+/* 客户详情页的合同 / 量房 / 设计任务：打开客户时一起拉取，供页签角标和列表使用 */
+async function loadCustExtra(cid){
+  const get = p => api(p).then(r => (r && r.rows) || []).catch(() => []);
+  const [contracts, visits, tasks] = await Promise.all([
+    get('/contracts?customer_id=' + cid),
+    get('/measure-visits?customer_id=' + cid),
+    get('/design-tasks?customer_id=' + cid)
+  ]);
+  S.cache.custExtra = { cid: Number(cid), contracts, visits, tasks };
 }
 
 async function custTab(t){
@@ -810,8 +823,12 @@ async function custTab(t){
   const canFu = hasPerm('fu.other') || hasPerm('cust.edit_other') || c.owner_id === (S.me && S.me.id);
   const canDeliver = hasPerm('deal.deliver');
   const canQuote = hasPerm('deal.quote'), canPay = hasPerm('deal.pay');
+  const canEd = hasPerm('cust.edit') || hasPerm('project.create');
+  const ex = (S.cache.custExtra && S.cache.custExtra.cid === c.id) ? S.cache.custExtra : { contracts: [], visits: [], tasks: [] };
+  const openTasks = ex.tasks.filter(x => x.status !== 'done').length;
   const TABS2 = [['overview','概览',0],['follow','跟进',c.followups.length],['quote','报价',c.quotes.length],
-    ['pay','收款',c.payments.length],['dlv','交付',c.deliveries.length],['log','记录',c.audit.length]];
+    ['pay','收款',c.payments.length],['contract','合同',ex.contracts.length],['design','设计',openTasks],
+    ['dlv','交付',c.deliveries.length],['log','记录',c.audit.length]];
 
   const head = `
   <div class="mhead">
@@ -929,6 +946,95 @@ body = custProjCard(c) + `
         <div class="btncell"><button class="sm pri" onclick="addDelivery(${c.id})"${hasPerm('deal.deliver')?'':' disabled'}>${hasPerm('deal.deliver')?'登记进场':'无交付权限'}</button></div>
       </div>
     </div>`;
+  } else if(t==='contract'){
+    const rows = ex.contracts;
+    const stTag = s => s==='draft' ? '<span class="tag">草稿</span>'
+      : s==='active' ? '<span class="tag acc">生效</span>'
+      : s==='changed' ? '<span class="tag s2">变更</span>'
+      : s==='done' ? '<span class="tag ok">完成</span>'
+      : '<span class="tag risk">已取消</span>';
+    const acts = r => {
+      if(!canEd) return '';
+      if(r.status==='draft') return `<button class="sm" onclick="openContractModal(${c.id},${r.id})">编辑</button>
+        <button class="sm pri" onclick="contractStatus(${r.id},'active')">生效</button>
+        <button class="sm danger" onclick="delContract(${c.id},${r.id},'${esc(r.code||'')}')">删除</button>`;
+      if(r.status==='active'||r.status==='changed') return `<button class="sm pri" onclick="contractStatus(${r.id},'done')">完成</button>
+        <button class="sm danger" onclick="openContractCancel(${c.id},${r.id},'${esc(r.code||'')}')">取消</button>`;
+      return '';
+    };
+    body = `
+    <div class="card"><h3 style="justify-content:space-between"><span>合同 · ${rows.length}</span>
+      ${canEd?`<button class="sm pri" style="margin-left:auto" onclick="openContractModal(${c.id})">＋ 新增合同</button>`:''}</h3>
+      ${rows.length?`<table class="mob"><thead><tr><th>编号</th><th>金额</th><th>签订日期</th><th>状态</th><th>备注</th>${canEd?'<th>操作</th>':''}</tr></thead><tbody>
+        ${rows.map(r=>`<tr>
+          <td data-l="编号"><b>${esc(r.code||'—')}</b></td>
+          <td data-l="金额">¥${money(r.amount)}</td>
+          <td data-l="签订日期">${esc(dt(r.sign_date)||'—')}</td>
+          <td data-l="状态">${stTag(r.status)}</td>
+          <td data-l="备注">${esc(r.note||'—')}${r.cancel_reason?`<span class="hint">（${esc(r.cancel_reason)}）</span>`:''}</td>
+          ${canEd?`<td data-l="操作" style="text-align:right;white-space:nowrap">${acts(r)}</td>`:''}
+        </tr>`).join('')}
+      </tbody></table>`:emptyBox('暂无合同')}
+    </div>`;
+  } else if(t==='design'){
+    const vs = ex.visits, ts = ex.tasks;
+    const vTag = s => s==='done' ? '<span class="tag ok">已完成</span>'
+      : s==='cancelled' ? '<span class="tag risk">已取消</span>' : '<span class="tag s2">待量房</span>';
+    const tTag = s => s==='todo' ? '<span class="tag">待接单</span>'
+      : s==='accepted' ? '<span class="tag acc">已接单</span>'
+      : s==='in_progress' ? '<span class="tag s1">进行中</span>'
+      : s==='revision' ? '<span class="tag s2">待修改</span>'
+      : s==='confirm_pending' ? '<span class="tag s2">待确认</span>'
+      : s==='confirmed' ? '<span class="tag ok">已确认</span>'
+      : '<span class="tag ok">已完成</span>';
+    const taskActs = x => {
+      if(!canEd) return '';
+      const b = (label, act, cls) => `<button class="sm ${cls||''}" onclick="taskAction(${x.id},'${act}')">${label}</button>`;
+      if(x.status==='todo') return b('接单','accept','pri');
+      if(x.status==='accepted') return b('开始','start','pri');
+      if(x.status==='in_progress') return b('提交确认','submit','pri');
+      if(x.status==='revision') return b('开始（重新修改）','start','pri') + b('提交','submit');
+      if(x.status==='confirm_pending') return b('确认','confirm','pri');
+      if(x.status==='confirmed') return b('完成','finish','pri');
+      return '';
+    };
+    body = `
+    <div class="card" style="margin-bottom:12px"><h3 style="justify-content:space-between"><span>量房记录 · ${vs.length}</span>
+      ${canEd?`<button class="sm pri" style="margin-left:auto" onclick="openVisitModal(${c.id})">＋ 预约量房</button>`:''}</h3>
+      ${vs.length?`<table class="mob"><thead><tr><th>时间</th><th>地址</th><th>量房人</th><th>状态</th>${canEd?'<th>操作</th>':''}</tr></thead><tbody>
+        ${vs.map(v=>`<tr>
+          <td data-l="时间">${esc(String(v.visit_at||'').replace('T',' ').slice(0,16)||'—')}</td>
+          <td data-l="地址">${esc(v.address||'—')}</td>
+          <td data-l="量房人">${esc(v.measurer_name||'—')}</td>
+          <td data-l="状态">${vTag(v.status)}</td>
+          ${canEd?`<td data-l="操作" style="text-align:right;white-space:nowrap">${v.status==='planned'?`<button class="sm pri" onclick="visitDone(${v.id})">标记完成</button>`:''}</td>`:''}
+        </tr>`).join('')}
+      </tbody></table>`:emptyBox('暂无量房记录')}
+    </div>
+    <div class="card"><h3 style="justify-content:space-between"><span>设计任务 · ${ts.length}</span>
+      ${canEd?`<button class="sm pri" style="margin-left:auto" onclick="openTaskModal(${c.id})">＋ 新建任务</button>`:''}</h3>
+      ${ts.length?`<table class="mob"><thead><tr><th>编号</th><th>标题</th><th>设计师</th><th>截止</th><th>状态</th>${canEd?'<th>操作</th>':''}</tr></thead><tbody>
+        ${ts.map(x=>{
+          const open = S.cache.designOpen === x.id;
+          return `<tr>
+          <td data-l="编号">${esc(x.code||'—')}</td>
+          <td data-l="标题"><b style="cursor:pointer" onclick="toggleVersions(${x.id})">${esc(x.title)}</b>${x.version_count?`<span class="hint"> · ${x.version_count} 版</span>`:''}</td>
+          <td data-l="设计师">${esc(x.designer_name||'—')}</td>
+          <td data-l="截止">${esc(dt(x.due_at)||'—')}</td>
+          <td data-l="状态">${tTag(x.status)}</td>
+          ${canEd?`<td data-l="操作" style="text-align:right;white-space:nowrap">${taskActs(x)}<button class="sm ghost" onclick="toggleVersions(${x.id})">版本</button></td>`:''}
+        </tr>
+        <tr class="versrow" id="vers-${x.id}" style="display:${open?'':'none'}"><td colspan="${canEd?6:5}" data-l="方案版本" style="background:#fafbfd">
+          <div class="vlist"><p class="hint">加载中…</p></div>
+          ${canEd?`<div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line2)">
+            <div><label>上传新版本（图片）</label><input id="vfile-${x.id}" type="file" accept="image/*"></div>
+            <div><label>版本备注（可选）</label><input id="vnote-${x.id}" placeholder="比如：按客户意见调整了厨房"></div>
+            <div class="btncell"><button class="sm pri" onclick="uploadVersion(${x.id},${c.id})">上传新版本</button></div>
+          </div>`:''}
+        </td></tr>`;
+        }).join('')}
+      </tbody></table>`:emptyBox('暂无设计任务')}
+    </div>`;
   } else {
     body = `<div class="card"><h3>变更记录 · ${c.audit.length}</h3>
       ${c.audit.map(a=>`<div class="tl-item" style="padding:9px 0">
@@ -938,6 +1044,7 @@ body = custProjCard(c) + `
   }
 
   $('#modal').innerHTML = head + body;
+  if(t==='design' && S.cache.designOpen) loadVersions(S.cache.designOpen);
   if(t==='accept' && $('#cbOwner')){ api('/assignees').then(r=>{ const sel=$('#cbOwner'); if(!sel) return; sel.innerHTML='<option value="">—</option>'+r.rows.map(x=>`<option value="${x.id}" ${p.close_balance_owner_id===x.id?'selected':''}>${esc(x.name)}</option>`).join(''); }).catch(()=>{}); }
   if($('#mask')) $('#mask').scrollTop = 0;
   if($('#modal')) $('#modal').scrollTop = 0;
@@ -948,6 +1055,169 @@ body = custProjCard(c) + `
       if(sel) sel.innerHTML = '<option value="">—</option>' + u.rows.map(x=>`<option value="${x.id}" ${x.id===c.owner_id?'selected':''}>${esc(x.name)}</option>`).join('');
     }catch(e){}
   }
+}
+
+/* ---------- 客户详情：合同 ---------- */
+function openContractModal(cid, id){
+  const c = S.cache.cust || {};
+  const r = id ? ((S.cache.custExtra && S.cache.custExtra.contracts) || []).find(x => Number(x.id) === Number(id)) : null;
+  const ps = c.projects || [];
+  const pid = r && r.project_id ? Number(r.project_id) : 0;
+  openModal(`<div class="mhead"><h3>${r?'编辑合同':'新增合同'}</h3></div>
+  <div class="row"><div><label>合同金额（元）*</label><input id="ctAmt" type="number" inputmode="decimal" value="${r?esc(r.amount):''}"></div>
+    <div><label>签订日期 *</label><input id="ctDate" type="date" value="${esc(r?dt(r.sign_date):'')}"></div></div>
+  <div class="row"><div><label>关联项目（可空）</label><select id="ctProj"><option value="">—</option>${ps.map(p=>`<option value="${p.id}" ${Number(p.id)===pid?'selected':''}>${esc(p.name)}</option>`).join('')}</select></div></div>
+  <label>备注</label><textarea id="ctNote" rows="2" placeholder="付款方式、优惠、特殊约定…">${esc(r?r.note||'':'')}</textarea>
+  <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="saveContract(${cid},${r?r.id:0})">保存</button>
+  <button class="ghost" onclick="custTab('contract')">取消</button></div>`);
+}
+async function saveContract(cid, id){
+  const amount = Number($('#ctAmt').value)||0;
+  if(!(amount>0)){ toast('合同金额必须大于 0','bad'); return; }
+  const sign_date = $('#ctDate').value;
+  if(!sign_date){ toast('请选择签订日期','bad'); return; }
+  const b = { amount, sign_date, note: ($('#ctNote').value||'').trim() };
+  const pid = Number($('#ctProj').value)||0;
+  b.project_id = pid || null;
+  try{
+    if(id) await api('/contracts/'+id, {method:'PATCH', body:JSON.stringify(b)});
+    else await api('/contracts', {method:'POST', body:JSON.stringify(Object.assign({customer_id:cid, status:'draft'}, b))});
+    toast(id?'已保存':'已新增合同', 'ok');
+    await openCust(cid, 'contract');
+  }catch(e){ toast(e.message, 'bad'); }
+}
+async function contractStatus(id, st){
+  try{
+    await api('/contracts/'+id, {method:'PATCH', body:JSON.stringify({status:st})});
+    toast(st==='active'?'合同已生效':st==='done'?'合同已完成':'已更新', 'ok');
+    await openCust(S.cache.cust.id, 'contract');
+  }catch(e){ toast(e.message, 'bad'); }
+}
+function openContractCancel(cid, id, code){
+  openModal(`<div class="mhead"><h3>取消合同</h3></div>
+  <p class="hint" style="margin:0 0 12px">取消「${esc(code)}」后合同为终态，不能再修改。</p>
+  <label>取消原因 *</label><input id="ctCancelReason" placeholder="比如：客户放弃 / 重复签订">
+  <div style="margin-top:16px;display:flex;gap:8px"><button class="danger" onclick="doCancelContract(${cid},${id})">确认取消</button>
+  <button class="ghost" onclick="custTab('contract')">返回</button></div>`);
+}
+async function doCancelContract(cid, id){
+  const reason = ($('#ctCancelReason').value||'').trim();
+  if(!reason){ toast('必须填写取消原因','bad'); return; }
+  try{
+    await api('/contracts/'+id, {method:'PATCH', body:JSON.stringify({status:'cancelled', cancel_reason:reason})});
+    toast('合同已取消','ok'); await openCust(cid, 'contract');
+  }catch(e){ toast(e.message, 'bad'); }
+}
+function delContract(cid, id, code){
+  openModal(`<div class="mhead"><h3>删除合同</h3></div>
+  <p class="hint" style="margin:0 0 12px">即将删除草稿合同「${esc(code)}」，删除后无法恢复。</p>
+  <div style="margin-top:16px;display:flex;gap:8px"><button class="danger" onclick="doDelContract(${cid},${id})">确认删除</button>
+  <button class="ghost" onclick="custTab('contract')">返回</button></div>`);
+}
+async function doDelContract(cid, id){
+  try{ await api('/contracts/'+id, {method:'DELETE'}); toast('已删除','ok'); await openCust(cid, 'contract'); }
+  catch(e){ toast(e.message, 'bad'); }
+}
+
+/* ---------- 客户详情：设计中心 ---------- */
+async function openVisitModal(cid){
+  await projUsers();
+  const c = S.cache.cust || {};
+  const us = S.cache.projUsers || [];
+  openModal(`<div class="mhead"><h3>预约量房</h3></div>
+  <div class="row"><div><label>量房时间 *</label><input id="mvAt" type="datetime-local"></div>
+    <div><label>量房人 *</label><select id="mvUser">${us.map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select></div></div>
+  <label>量房地址</label><input id="mvAddr" value="${esc(c.address||c.community||'')}">
+  <label>备注</label><textarea id="mvNote" rows="2" placeholder="联系人、上门时间、特殊要求…"></textarea>
+  <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="saveVisit(${cid})">保存</button>
+  <button class="ghost" onclick="custTab('design')">取消</button></div>`);
+}
+async function saveVisit(cid){
+  const at = $('#mvAt').value;
+  if(!at){ toast('请选择量房时间','bad'); return; }
+  const uid = Number($('#mvUser').value)||0;
+  if(!uid){ toast('请选择量房人','bad'); return; }
+  try{
+    await api('/measure-visits', {method:'POST', body:JSON.stringify({
+      customer_id:cid, visit_at:at, address:($('#mvAddr').value||'').trim(), measurer_id:uid, note:($('#mvNote').value||'').trim()
+    })});
+    toast('已预约量房','ok'); await openCust(cid, 'design');
+  }catch(e){ toast(e.message, 'bad'); }
+}
+async function visitDone(id){
+  try{
+    await api('/measure-visits/'+id, {method:'PATCH', body:JSON.stringify({status:'done'})});
+    toast('已标记完成','ok'); await openCust(S.cache.cust.id, 'design');
+  }catch(e){ toast(e.message, 'bad'); }
+}
+async function openTaskModal(cid){
+  await projUsers();
+  const c = S.cache.cust || {};
+  const us = S.cache.projUsers || [];
+  const ps = c.projects || [];
+  openModal(`<div class="mhead"><h3>新建设计任务</h3></div>
+  <div class="row"><div><label>任务标题 *</label><input id="tkTitle" placeholder="如：全屋方案 V1"></div>
+    <div><label>设计师 *</label><select id="tkUser">${us.map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select></div></div>
+  <div class="row"><div><label>截止日</label><input id="tkDue" type="date"></div>
+    <div><label>关联项目（可空）</label><select id="tkProj"><option value="">—</option>${ps.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div></div>
+  <label>备注</label><textarea id="tkNote" rows="2" placeholder="设计要求、客户偏好…"></textarea>
+  <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="saveTask(${cid})">创建</button>
+  <button class="ghost" onclick="custTab('design')">取消</button></div>`);
+}
+async function saveTask(cid){
+  const title = ($('#tkTitle').value||'').trim();
+  if(!title){ toast('请填写任务标题','bad'); return; }
+  const did = Number($('#tkUser').value)||0;
+  if(!did){ toast('请选择设计师','bad'); return; }
+  const b = { customer_id:cid, designer_id:did, title, due_at:$('#tkDue').value||null, note:($('#tkNote').value||'').trim() };
+  const pid = Number($('#tkProj').value)||0;
+  if(pid) b.project_id = pid;
+  try{
+    await api('/design-tasks', {method:'POST', body:JSON.stringify(b)});
+    toast('已创建设计任务','ok'); S.cache.designOpen = 0; await openCust(cid, 'design');
+  }catch(e){ toast(e.message, 'bad'); }
+}
+async function taskAction(id, act){
+  try{
+    await api('/design-tasks/'+id+'/'+act, {method:'POST', body:'{}'});
+    toast('已更新','ok'); await openCust(S.cache.cust.id, 'design');
+  }catch(e){ toast(e.message, 'bad'); }
+}
+async function toggleVersions(id){
+  const el = document.getElementById('vers-'+id);
+  if(!el) return;
+  const show = el.style.display === 'none';
+  el.style.display = show ? '' : 'none';
+  S.cache.designOpen = show ? id : 0;
+  if(show) await loadVersions(id);
+}
+async function loadVersions(id){
+  const el = document.getElementById('vers-'+id);
+  const box = el && el.querySelector('.vlist');
+  if(!box) return;
+  box.innerHTML = '<p class="hint">加载中…</p>';
+  try{
+    const r = await api('/design-tasks/'+id+'/versions');
+    const rows = r.rows || [];
+    box.innerHTML = rows.length ? `<table><thead><tr><th>版本</th><th>文件</th><th>时间</th><th>备注</th></tr></thead><tbody>${
+      rows.map(v=>`<tr><td>V${v.version}</td><td><a href="/api/file?key=${encodeURIComponent(v.file_key)}" target="_blank">查看</a></td>
+        <td>${esc(String(v.created_at||'').replace('T',' ').slice(0,16)||'—')}</td><td>${esc(v.note||'—')}</td></tr>`).join('')
+    }</tbody></table>` : '<p class="hint">还没有方案版本</p>';
+  }catch(e){ box.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+async function uploadVersion(tid, cid){
+  const inp = document.getElementById('vfile-'+tid);
+  const file = inp && inp.files[0];
+  if(!file){ toast('请选择方案图片','bad'); return; }
+  try{
+    toast('上传中…');
+    const key = await upPhoto(file, cid);
+    const noteEl = document.getElementById('vnote-'+tid);
+    await api('/design-tasks/'+tid+'/versions', {method:'POST', body:JSON.stringify({file_key:key, note:(noteEl?noteEl.value:'').trim()})});
+    toast('新版本已上传','ok');
+    S.cache.designOpen = tid;
+    await openCust(cid, 'design');
+  }catch(e){ toast(e.message, 'bad'); }
 }
 
 function setF(k, val){
