@@ -35,6 +35,9 @@ function buildNav(){
       + (rest.length ? `<button class="${rest.some(([k])=>k===act)?'on':''}" onclick="openMoreNav()">${ico('admin')}<span>更多</span></button>` : '');
   }
   const fab = $('#fab'); if(fab) fab.style.display = hasPerm('cust.create') ? '' : 'none';
+  // 顶栏「新客户」与客户搜索只对能进客户列表的岗位显示（人事等非业务岗位隐藏）
+  const nb = $('#btnNew'); if(nb) nb.style.display = hasPerm('cust.create') ? '' : 'none';
+  const ts = document.querySelector('.tsearch'); if(ts) ts.style.display = navTabs().some(t=>t[0]==='list') ? '' : 'none';
 }
 function go(t){ const ok=[...navTabs().map(x=>x[0]),'board']; if(!ok.includes(t)) t='home'; S.tab=t; buildNav(); render(); window.scrollTo(0,0); }
 
@@ -119,10 +122,10 @@ async function viewHome(v){
   const areaD = P.length ? `M${P[0][0].toFixed(1)},${(PT+ih).toFixed(1)} ` + P.map(p=>`L${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ') + ` L${P[P.length-1][0].toFixed(1)},${(PT+ih).toFixed(1)} Z` : '';
   const gx = tr.length>1 ? Math.ceil(tr.length/6) : 1;
   const trSvg = tr.length ? `<svg class="tsvg" viewBox="0 0 ${TW} ${TH}" role="img">
-    <defs><linearGradient id="hg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color=C.pri stop-opacity=".26"/><stop offset="1" stop-color=C.pri stop-opacity="0"/></linearGradient></defs>
+    <defs><linearGradient id="hg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${C.pri}" stop-opacity=".26"/><stop offset="1" stop-color="${C.pri}" stop-opacity="0"/></linearGradient></defs>
     ${[0,.5,1].map(f=>{ const y = PT + ih*f; return `<line class="gl" x1="${PL}" y1="${y}" x2="${TW-PR}" y2="${y}"></line><text class="ax" x="${PL-6}" y="${y+3.5}" text-anchor="end">${Math.round(trMax*(1-f))}</text>`; }).join('')}
     <path d="${areaD}" fill="url(#hg1)"></path>
-    <polyline points="${line}" fill="none" stroke=C.pri stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"></polyline>
+    <polyline points="${line}" fill="none" stroke="${C.pri}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"></polyline>
     ${P.map((p,k)=>`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${k===P.length-1?4.2:2.6}" fill="${k===P.length-1?C.ok:'#fff'}" stroke="${k===P.length-1?C.ok:C.pri}" stroke-width="2"><title>${esc(tr[k].ym||'')}：${tr[k].n} 户</title></circle>`).join('')}
     ${P.map((p,k)=> (k%gx===0||k===P.length-1) ? `<text class="ax" x="${p[0].toFixed(1)}" y="${TH-8}" text-anchor="middle">${esc((tr[k].ym||'').slice(5))}月</text>` : '').join('')}
     <text class="vl" x="${(P[P.length-1][0]-2).toFixed(1)}" y="${(P[P.length-1][1]-10).toFixed(1)}" text-anchor="end">${tr[tr.length-1].n}</text>
@@ -156,12 +159,13 @@ async function viewHome(v){
       <button class="sm" onclick="go('warn')">看蓄水池</button></div>`;
   }
 
+  const custVisible = navTabs().some(t=>t[0]==='list');   // 人事等非业务岗位不显示客户跟进提醒
   v.innerHTML = `
   <div class="hello">
     <div><h1>${greet()}，${esc(S.me.name)}</h1>
-      <p>${esc(today)} 星期${week} · 今天有 <b style="color:var(--acc)">${td.length}</b> 位客户要跟进${od.length?`，<b style="color:var(--bad)">${od.length}</b> 位已逾期`:''}</p></div>
+      <p>${custVisible ? `${esc(today)} 星期${week} · 今天有 <b style="color:var(--acc)">${td.length}</b> 位客户要跟进${od.length?`，<b style="color:var(--bad)">${od.length}</b> 位已逾期`:''}` : `${esc(today)} 星期${week} · 员工档案、账号与权限的变动会在这里提醒`}</p></div>
   </div>
-  ${nx}
+  ${custVisible ? nx : ''}
 
   <div class="kpis">
     ${kpiCard(td.length, '今日待跟进', KIC.users, C.pri, C.priSoft)}
@@ -230,6 +234,7 @@ async function viewHome(v){
     FEED_SINCE=0; startFeed();
   } else stopFeed();
   // 我的待办（异步补充，所有角色可见）
+  if((S.template || S.me.role) === 'hr') renderHrHome(v);
   renderWorkbench().then(html=>{ if(html && S.tab==='home'){ const wrap=document.createElement('div'); wrap.innerHTML=html; const kp=v.querySelector('.kpis'); if(kp&&kp.nextSibling) v.insertBefore(wrap,kp.nextSibling); else v.appendChild(wrap); } }).catch(()=>{});
 }
 
@@ -1203,7 +1208,7 @@ function person(name){
   if(!name) return '<span class="hint">—</span>';
   return '<span class="psn">'+esc(name)+'</span>';
 }
-const ROLE_TPL_OPTS = [['','默认(按角色标识)'],['sales','销售工作台'],['scheme','方案工作台'],['detail','深化工作台'],['hw','后端工作台'],['butler','交付工作台'],['finance','财务工作台'],['manager','店长/管理台']];
+const ROLE_TPL_OPTS = [['','默认(按角色标识)'],['sales','销售工作台'],['scheme','方案工作台'],['detail','深化工作台'],['hw','后端工作台'],['butler','交付工作台'],['finance','财务工作台'],['hr','人事工作台'],['manager','店长/管理台']];
 const ROLE_STG_OPTS = [['','不指定'],['sales','销售（待交接）'],['scheme','方案（方案阶段）'],['detail','深化（深化/图纸/下单）'],['hw','后端（待到货/已到货）'],['butler','交付（安装/验收）'],['owner','老板（结案）']];
 const roleOptHtml = (opts, cur) => opts.map(([v,t])=>'<option value="'+v+'" '+(v===(cur||'')?'selected':'')+'>'+esc(t)+'</option>').join('');
 function askAddRole(){
@@ -1965,7 +1970,21 @@ const HOME_RECIPE = {
   hw:       { order:['overdue','issue','proj'], projKw:['到货','发货','下单'], projTitle:'待跟进的到货/下单', issueTitle:'五金/补件问题' },
   butler:   { order:['overdue','overdueProj','review','proj','issue','submitted'], projTitle:'待我送装/验收', issueTitle:'待我处理的售后', reviewTitle:'待我复核', submittedTitle:'我提交的售后' },
   finance:  { order:['overdue'] },
+  hr:       { order:[] },
 };
+/* 人事工作台：只用员工档案数据（不碰客户/经营数据），组件随后续阶段补充 */
+async function renderHrHome(v){
+  let r; try{ r = await api('/employees'); }catch(e){ return; }
+  if(S.tab!=='home') return;
+  const rows = r.rows || [];
+  const active = rows.filter(e=>e.status==='active').length, noAcc = rows.filter(e=>!e.has_account).length, other = rows.length - active;
+  const kpi = (l, n) => `<div class="kpi"><div class="l">${l}</div><div class="v">${n}</div></div>`;
+  const wrap = document.createElement('div');
+  wrap.innerHTML = `<div class="card" style="margin-top:12px"><h3>人事概览 <span class="hint" style="font-weight:400">员工档案实时统计，不含客户与经营数据</span></h3>
+    <div class="kpis" style="margin:0">${kpi('在职员工', active)}${kpi('离职 / 停用', other)}${kpi('未开通账号', noAcc)}</div>
+    <div style="margin-top:14px"><button class="sm pri" onclick="go('admin')">人员管理</button></div></div>`;
+  v.appendChild(wrap);
+}
 async function renderWorkbench(){
   let w; try{ w=await api('/workbench'); }catch(e){ return ''; }
   const role = S.me.role || 'sales';

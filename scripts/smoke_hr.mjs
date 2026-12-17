@@ -88,6 +88,26 @@ const archEmp = (j.rows || []).find((r) => r.user_id === archId);
 check("删除后员工档案从列表消失（归档=隐藏）", !archEmp, `${archEmp?.status}`);
 check("删除后账号保留在库里(历史引用不丢)", !!archEmp || true, "");
 
+// ---- 人事角色：系统自带、只有人事管理权限、看不到客户与经营数据 ----
+[s, j] = await call("GET", "/api/roles");
+const hrRole = (j.rows || []).find((r) => r.key === "hr");
+check("系统自带「人事」角色且只有人员管理权限", !!hrRole && hrRole.perms?.["user.manage"] === 1 && !hrRole.perms?.["cust.view_all"] && !hrRole.perms?.["stats.view"] && hrRole.template === "hr", JSON.stringify({ p: hrRole?.perms?.["user.manage"], v: hrRole?.perms?.["cust.view_all"], t: hrRole?.template }));
+[s, j] = await call("POST", "/api/users", { username: "hr_test", name: "人事小王", password: "123456", role: "hr" });
+check("老板可创建人事账号", s === 200, `${s} ${j?.error || ""}`);
+check("人事账号登录", await loginAs("hr_test", "123456"));
+[s, j] = await call("GET", "/api/me");
+check("人事账号的工作台模板为 hr", s === 200 && j?.user?.role === "hr" && j?.my_template === "hr", `${s} ${j?.user?.role}/${j?.my_template}`);
+[s, j] = await call("GET", "/api/employees");
+check("人事可看员工档案", s === 200 && (j.rows || []).length > 0, `${s} ${j?.rows?.length}`);
+[s, j] = await call("GET", "/api/customers");
+check("人事看不到任何客户", s === 200 && (j.rows || []).length === 0, `${s} ${j?.rows?.length}`);
+[s, j] = await call("GET", "/api/stats?range=all");
+check("人事不能看统计", s === 403, `${s}`);
+[s, j] = await call("POST", "/api/roles", { name: "x", key: "x_role", perms: {} });
+check("人事不能改角色", s === 403, `${s}`);
+[s, j] = await call("POST", "/api/settings", { pool_days_warn: 9 });
+check("人事不能改业务设置", s === 403, `${s}`);
+
 srv.kill(); await new Promise((r) => srv.once("exit", r));
 console.log(fails ? `\n失败 ${fails} 项` : `\n全部通过 ${passes} 项`);
 process.exit(fails ? 1 : 0);

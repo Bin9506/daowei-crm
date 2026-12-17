@@ -229,6 +229,8 @@ const DEFAULT_PERMS = {
     "project.view_all": 0, "project.create": 0, "project.edit": 0, "project.advance": 0, "project.correct": 0, "project.drawing": 0, "project.cancel": 0, "project.close": 0,
     "issue.assign": 0, "issue.handle": 0, "issue.review": 0, "issue.close": 0,
     "finance.view": 1, "finance.refund": 1, "finance.approve": 0, "finance.write_contract": 0, "finance.write_payment": 0, "finance.assign_payment": 0, "issue.view_all": 0 },
+  // 人事：只管员工档案与账号，不看客户、不看经营/财务数据（其余权限点由 normPerms 补 0）
+  hr: { "user.manage": 1 },
 };
 const normPerms = (p, base) => {
   const out = {};
@@ -247,11 +249,11 @@ const ROLE_RANK = { sales: 1, manager: 2, owner: 3, admin: 4 };
 const ROLE_NAME = { owner: "老板", manager: "店长", sales: "销售", admin: "系统管理员" };
 const BUILTIN_ROLES = ["owner", "manager", "sales", "admin"];
 /* 首次启动预置的岗位（自定义角色）：总经理沿用店长权限，其余按销售基线，老板可在「角色与权限」里改或删 */
-const DEFAULT_CUSTOM_ROLES = [["gm", "总经理", "manager"], ["scheme", "方案", "sales"], ["detail", "深化", "sales"], ["hw", "后端", "sales"], ["butler", "交付", "sales"], ["finance", "财务", "finance"]];
+const DEFAULT_CUSTOM_ROLES = [["gm", "总经理", "manager"], ["scheme", "方案", "sales"], ["detail", "深化", "sales"], ["hw", "后端", "sales"], ["butler", "交付", "sales"], ["finance", "财务", "finance"], ["hr", "人事", "hr"]];
 // 工作台模板 / 可映射到的流程阶段默认岗位
-const ROLE_TEMPLATES = ["sales", "scheme", "detail", "hw", "butler", "finance", "manager"];
+const ROLE_TEMPLATES = ["sales", "scheme", "detail", "hw", "butler", "finance", "manager", "hr"];
 const STAGE_ROLE_KEYS = ["sales", "scheme", "detail", "hw", "butler", "owner"];
-const DEFAULT_CUSTOM_META = { gm: { template: "manager" }, scheme: { template: "scheme", workflow_role: "scheme" }, detail: { template: "detail", workflow_role: "detail" }, hw: { template: "hw", workflow_role: "hw" }, butler: { template: "butler", workflow_role: "butler" }, finance: { template: "finance" } };
+const DEFAULT_CUSTOM_META = { gm: { template: "manager" }, scheme: { template: "scheme", workflow_role: "scheme" }, detail: { template: "detail", workflow_role: "detail" }, hw: { template: "hw", workflow_role: "hw" }, butler: { template: "butler", workflow_role: "butler" }, finance: { template: "finance" }, hr: { template: "hr" } };
 const canSeeAll = (r) => (r?.perms?.["cust.view_all"] ? 1 : 0);
 // users.role 的 CHECK 约束已移除（2026-12 迁移）：自定义角色直接落真实 role key；历史 r:<role>|<账号> 前缀仍兼容
 
@@ -283,6 +285,8 @@ async function loadRoles(env, fresh) {
   if (m.butler) m.butler.perms["issue.view_all"] = 1;
   // 财务角色模板：老库（settings.roles 已存在）也自动补上
   if (!m.finance) { m.finance = { key: "finance", name: "财务", builtin: 0, perms: normPerms(null, DEFAULT_PERMS.finance), template: "finance" }; await saveRoles(env, m); }
+  // 人事角色模板：老库（settings.roles 已存在）也自动补上
+  if (!m.hr) { m.hr = { key: "hr", name: "人事", builtin: 0, perms: normPerms(null, DEFAULT_PERMS.hr), template: "hr" }; await saveRoles(env, m); }
   if (firstRun) await saveRoles(env, m);
   ROLES_CACHE = { at: now, val: m };
   return m;
@@ -1026,7 +1030,8 @@ async function api(req, env, url) {
     return json({ rows: Object.fromEntries(rows.map(r => [r.k, r.v])) });
   }
   if (p === "/settings" && m === "POST") {
-    if (!can(me, "role.manage") && !can(me, "user.manage")) return bad("当前角色没有「系统设置」权限", 403);
+    // 业务规则（池子天数、目标、门店参数）只给有「角色管理」的管理层；人事（仅 user.manage）不能改业务设置
+    if (!can(me, "role.manage")) return bad("当前角色没有「系统设置」权限", 403);
     const b = await body();
     /* 门店外观（店名/副标题/主题色/Logo）只有系统管理员能改；老板等角色不显示也不允许写。先校验再写库。 */
     if (['brand_name','brand_sub','login_sub','brand_color','brand_logo'].some(k => b[k] !== undefined) && !isSysAdmin(me))
