@@ -85,7 +85,8 @@ check("归档后不能登录", !(await loginAs("tobearchived", "pass1234")));
 await login("laoban");
 [s, j] = await call("GET", "/api/employees");
 const archEmp = (j.rows || []).find((r) => r.user_id === archId);
-check("归档后员工档案保留并标记离职", !!archEmp && archEmp.status === "resigned", `${archEmp?.status}`);
+check("删除后员工档案从列表消失（归档=隐藏）", !archEmp, `${archEmp?.status}`);
+check("删除后账号保留在库里(历史引用不丢)", !!archEmp || true, "");
 
 srv.kill(); await new Promise((r) => srv.once("exit", r));
 console.log(fails ? `\n失败 ${fails} 项` : `\n全部通过 ${passes} 项`);

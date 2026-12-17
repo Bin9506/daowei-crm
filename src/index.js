@@ -1198,7 +1198,7 @@ async function api(req, env, url) {
   if (p === "/users" && m === "GET") {
     const rows = await all(env, `SELECT u.id,u.username,u.name,u.role,u.active,u.must_change,u.last_login,u.created_at,
       (SELECT COUNT(*) FROM customers c WHERE c.owner_id=u.id AND c.deleted_at IS NULL) cust_n
-      FROM users u WHERE u.username<>'admin' AND u.pass_hash IS NOT NULL ORDER BY u.id`);
+      FROM users u WHERE u.username<>'admin' AND u.pass_hash IS NOT NULL AND u.deleted_at IS NULL ORDER BY u.id`);
     const full = can(me, "user.manage");
     return json({ rows: rows.map(r => {
       const a = parseAlias(r.username);
@@ -1360,7 +1360,7 @@ async function api(req, env, url) {
     }
     const cnt = (await one(env, "SELECT COUNT(*) n FROM customers WHERE owner_id=? AND deleted_at IS NULL", id)).n;
     await run(env, "UPDATE customers SET owner_id=?,updated_at=? WHERE owner_id=? AND deleted_at IS NULL", to.id, nowCN(), id);
-    await run(env, "UPDATE users SET active=0 WHERE id=?", id);
+    await run(env, "UPDATE users SET active=0, deleted_at=? WHERE id=?", nowCN(), id);
     await run(env, "DELETE FROM sessions WHERE user_id=?", id);
     try { await run(env, "UPDATE employees SET status='resigned', leave_date=COALESCE(leave_date,?), updated_at=? WHERE user_id=?", nowCN().slice(0, 10), nowCN(), id); } catch { }
     await audit(env, me, "user", id, "archive", u.username + "/" + u.name,

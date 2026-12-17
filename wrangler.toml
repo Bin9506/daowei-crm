@@ -1,4 +1,4 @@
-name = "store-crm"
+﻿name = "store-crm"
 main = "src/index.js"
 compatibility_date = "2025-01-01"
 compatibility_flags = ["nodejs_compat"]
@@ -10,17 +10,18 @@ run_worker_first = ["/api/*"]
 
 [[d1_databases]]
 binding = "DB"
-database_name = "store-crm"
-database_id = "00000000-0000-0000-0000-000000000000"   # 换成你自己的 D1 database_id
+database_name = "keflow-db"
+database_id = "7d623bac-0c94-4041-a1f4-6b1a01396b2a"
 
-# 照片存 R2。R2 在 Cloudflare 后台启用后，把下面三行取消注释再 deploy 一次即可。
-# [[r2_buckets]]
-# binding = "BUCKET"
-# bucket_name = "store-crm-photos"
+[[routes]]
+pattern = "robin95.qzz.io"
+custom_domain = true
 
-# 每天 01:10 UTC = 北京时间 09:10 跑池子流转
 [triggers]
 crons = ["10 1 * * *"]
+
+[observability]
+enabled = true
 
 [vars]
 APP_NAME = "keflow"
