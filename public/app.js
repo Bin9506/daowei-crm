@@ -387,6 +387,9 @@ async function viewList(v){
       <select onchange="setF('pool',this.value)"><option value="">全部池</option>${S.pools.map(s=>`<option ${f.pool===s?'selected':''}>${s}</option>`).join('')}</select>
       <select onchange="setF('grade',this.value)"><option value="">全部意向</option>${['A','B','C'].map(g=>`<option ${f.grade===g?'selected':''}>${g}</option>`).join('')}</select>
       <select onchange="setF('channel',this.value)"><option value="">全部渠道</option>${(S.channels||[]).map(c=>`<option ${f.channel===c?'selected':''}>${c}</option>`).join('')}</select>
+      <select id="lfOwner" onchange="setF('owner',this.value)" title="按销售负责人筛选"><option value="">全部负责人</option></select>
+      <select id="lfScheme" onchange="setF('scheme',this.value)" title="按方案负责人筛选"><option value="">全部方案</option></select>
+      <select id="lfDetail" onchange="setF('detail',this.value)" title="按深化负责人筛选"><option value="">全部深化</option></select>
       <select onchange="setF('sort',this.value)" title="排序方式">
         ${[['','按阶段'],['updated','最近更新'],['follow','最近跟进'],['follow_asc','最久没跟进'],['grade','意向等级 A→C'],['quote','报价从高到低'],['deal','成交额从高到低'],['created','录入时间最新'],['name','姓名排序']].map(([k,t])=>`<option value="${k}" ${(f.sort||'')===k?'selected':''}>${t}</option>`).join('')}
       </select>
@@ -401,6 +404,10 @@ async function viewList(v){
       <button class="sm ghost" onclick="resetFilter()">清空筛选</button>
       <span class="hint" id="listHint" style="margin-left:auto"></span>
     </div></div><div id="listBody" class="card">${loadingBox()}</div>`;
+  // 负责人 / 方案 / 深化三个下拉的人员列表（在职、有账号），选中值保留
+  api('/assignees').then(a => { S.cache.assignees = a.rows || []; const f2 = S.cache.listFilter || {};
+    const fill = (id, key, label) => { const el = $('#' + id); if(!el) return; el.innerHTML = `<option value="">全部${label}</option>` + (S.cache.assignees).map(u => `<option value="${u.id}" ${String(f2[key] || '') === String(u.id) ? 'selected' : ''}>${esc(u.name)}</option>`).join(''); };
+    fill('lfOwner', 'owner', '负责人'); fill('lfScheme', 'scheme', '方案'); fill('lfDetail', 'detail', '深化'); }).catch(() => {});
   const r = await api('/customers?'+qs);
   const rows = r.rows; LAST_ROWS = rows;
   const hint = $('#listHint'); if(hint) hint.textContent = `当前 ${rows.length} 条`;
@@ -903,6 +910,7 @@ async function custTab(t){
           <button class="sm danger" onclick="delCust(${c.id},'${esc(c.name)}')">删除</button></div>`
       : `<p class="hint" style="margin:16px 0 0;font-size:12px">当前角色没有「删除客户」权限。要删的话，请老板在 管理 → 角色与权限 里打开。</p>`;
     body = `
+    ${custFlowCard(c)}
     <div class="card" style="margin-bottom:12px"><h3 style="justify-content:space-between"><span>客户档案</span>
         ${hasPerm('cust.edit')?`<button class="sm" style="margin-left:auto" onclick='editProfile(${c.id}, ${JSON.stringify(c).replace(/'/g,"&#39;")})'>编辑档案</button>`:''}</h3>
       <div class="kv">
@@ -1125,6 +1133,53 @@ async function loadCustTimeline(cid){
     S.cache.custTimeline = { cid: Number(cid), rows: [], error: e.message };
   }
   if(S.cache.cust && S.cache.cust.id === Number(cid) && S.cache.custTab === 'timeline') custTab('timeline');
+}
+
+/* ---------- 客户详情：项目流程与负责人（销售可指派 / 更改方案、深化） ---------- */
+function custFlowCard(c){
+  if(!document.getElementById('cfStyle')){
+    const st = document.createElement('style'); st.id = 'cfStyle';
+    st.textContent = `.cf-head{font-size:13px;color:var(--fg2);margin:0 0 10px}.cf-head b{color:var(--fg)}.cf-row{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}.cf-st{flex:0 0 auto;min-width:108px;padding:8px 10px;border:1px solid var(--line2);border-radius:10px;background:var(--c-card);position:relative}.cf-st i{position:absolute;top:-7px;left:8px;width:16px;height:16px;border-radius:50%;font-size:10px;line-height:16px;text-align:center;font-style:normal;background:var(--mut);color:#fff}.cf-st.done{opacity:.75}.cf-st.done i{background:var(--ok)}.cf-st.current{border-color:var(--acc);box-shadow:0 0 0 2px var(--c-acc-soft)}.cf-st.current i{background:var(--acc)}.cf-st b{display:block;font-size:12.5px;font-weight:600}.cf-st .cf-u{display:block;margin-top:3px;font-size:12px;color:var(--fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cf-st .cf-u em{color:var(--warn);font-style:normal}.cf-assign{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:12px;padding-top:10px;border-top:1px solid var(--line2)}.cf-assign label{display:block;font-size:12px;color:var(--fg2);margin-bottom:3px}.cf-assign select{min-width:150px;height:34px;padding:0 8px;border:1px solid var(--line);border-radius:7px;background:var(--c-card);color:var(--fg)}`;
+    document.head.appendChild(st);
+  }
+  setTimeout(() => loadCustFlow(c.id), 30);
+  return `<div class="card" style="margin-bottom:12px" id="custFlow"><h3>项目流程与负责人 <span class="hint" style="font-weight:400">走到哪一步、每一步谁负责</span></h3>${loadingBox()}</div>`;
+}
+async function loadCustFlow(cid){
+  const el = $('#custFlow'); if(!el || el.dataset.cid === String(cid) && el.dataset.loaded) return;
+  try{
+    const r = await api('/customers/' + cid + '/flow');
+    el.dataset.cid = String(cid); el.dataset.loaded = '1';
+    const cur = r.project ? (r.stages[r.project.stage_index] || {}).name : '';
+    const chip = s => `<div class="cf-st ${s.status}"><i>${s.status === 'done' ? '✓' : s.status === 'current' ? '●' : ''}</i><b>${esc(s.name)}</b><span class="cf-u" title="${esc(s.user ? s.user.name : '待安排')}">${s.user ? esc(s.user.name) : '<em>待安排</em>'}</span></div>`;
+    const canEd = hasPerm('cust.edit') || hasPerm('cust.assign');
+    el.innerHTML = `<h3>项目流程与负责人 <span class="hint" style="font-weight:400">走到哪一步、每一步谁负责</span></h3>
+      <p class="cf-head">${r.project ? `交付项目 <b>${esc(r.project.name)}</b> · 当前环节 <b>${esc(cur || '—')}</b>` : '尚未创建交付项目（签约后由销售创建），下面先按指派显示方案 / 深化负责人'}</p>
+      <div class="cf-row">${(r.stages || []).map(chip).join('')}</div>
+      ${canEd ? `<div class="cf-assign">
+        <div><label>方案负责人</label><select id="cfScheme"></select></div>
+        <div><label>深化负责人</label><select id="cfDetail"></select></div>
+        <button class="sm pri" onclick="saveCustDesign(${cid})">保存</button>
+        <span class="hint" style="align-self:center">销售可直接指派或更改，更改会记入记录</span>
+      </div>` : ''}`;
+    if(!canEd) return;
+    const people = S.cache.assignees || (await api('/assignees').catch(() => ({ rows: [] }))).rows || [];
+    S.cache.assignees = people;
+    const opt = (sel, curId) => { sel.innerHTML = '<option value="">— 未指派（按交接自动分配）</option>' + people.map(u => `<option value="${u.id}" ${Number(curId) === Number(u.id) ? 'selected' : ''}>${esc(u.name)}</option>`).join(''); };
+    opt($('#cfScheme'), r.customer.scheme_user_id); opt($('#cfDetail'), r.customer.detail_user_id);
+  }catch(e){
+    el.innerHTML = `<h3>项目流程与负责人</h3><div class="err">${esc(e.message)} <button class="sm" onclick="S.cache.custFlow=null;loadCustFlow(${cid})">重试</button></div>`;
+  }
+}
+async function saveCustDesign(cid){
+  const body = { scheme_user_id: $('#cfScheme').value, detail_user_id: $('#cfDetail').value };
+  try{
+    const r = await api(`/customers/${cid}/assign-design`, { method: 'POST', body: JSON.stringify(body) });
+    toast(r.changed ? '已更新：' + (r.log || []).join('；') : '没有变化');
+    const el = $('#custFlow'); if(el) delete el.dataset.loaded;
+    try{ S.cache.cust = (await api('/customers/' + cid)).customer; }catch(e){}
+    custTab('overview');
+  }catch(e){ toast(e.message, 'bad'); }
 }
 
 /* ---------- 客户详情：合同 ---------- */

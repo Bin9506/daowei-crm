@@ -1,7 +1,7 @@
 // 交付模块：交付项目 / 节点记录 / 图纸版本 / 问题单（V1）
 // 流程可配置：settings.workflow = { stages:[{key,name,role,require?}], issueTypes:[{name,role}] }
 // 项目创建时把当时的流程存进 projects.workflow，之后改配置不影响进行中的项目。
-const DEFAULT_WORKFLOW = {
+export const DEFAULT_WORKFLOW = {
   stages: [
     { key: "handover",   name: "待交接",     role: "sales",  days: 2 },
     { key: "scheme",     name: "方案设计中", role: "scheme", days: 5 },

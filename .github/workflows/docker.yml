@@ -67,6 +67,7 @@ jobs:
       - run: node scripts/smoke_schedule.mjs
       - run: node scripts/smoke_tasks.mjs
       - run: node scripts/smoke_scope_users.mjs
+      - run: node scripts/smoke_customer_design.mjs
       - name: Browser E2E (真实 Chrome 走全流程)
         env:
           CHROME_PATH: /usr/bin/google-chrome
