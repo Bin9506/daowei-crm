@@ -507,6 +507,15 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
 
+  /* 负责人列表（在职员工，排除系统 admin），供客户页筛选 / 统计个人转化下拉 */
+  if (p === "/owners" && m === "GET") {
+    const rows = await all(env, `SELECT u.id,u.name FROM users u
+      LEFT JOIN employees e ON e.user_id=u.id
+      WHERE COALESCE(e.status,'active')='active' AND u.username<>'admin' AND (u.deleted_at IS NULL)
+      ORDER BY u.id`);
+    return json({ rows });
+  }
+
   /* 客户列表 */
   if (p === "/customers" && m === "GET") {
     const qs = url.searchParams;
@@ -830,7 +839,8 @@ async function api(req, env, url) {
     const qs1 = [];
     qs1.push(B(`SELECT stage,COUNT(*) n FROM customers${W.w} AND pool!='无效' GROUP BY stage`, ...W.a));
     qs1.push(B(`SELECT pool,COUNT(*) n FROM customers${W.w} GROUP BY pool`, ...W.a));
-    qs1.push(B(`SELECT COALESCE(SUM(quote_amount),0) quote,COALESCE(SUM(deal_amount),0) deal,COALESCE(SUM(paid_amount),0) paid,COUNT(*) n FROM customers${W.w}`, ...W.a));
+    qs1.push(B(`SELECT COALESCE(SUM(quote_amount),0) quote,COALESCE(SUM(deal_amount),0) deal,COALESCE(SUM(paid_amount),0) paid,COUNT(*) n,
+      SUM(CASE WHEN grade IN ('A','B','C') THEN 1 ELSE 0 END) intent FROM customers${W.w}`, ...W.a));
     qs1.push(B(`SELECT u.name,COUNT(c.id) n,COALESCE(SUM(c.quote_amount),0) quote,COALESCE(SUM(c.deal_amount),0) deal,COALESCE(SUM(c.paid_amount),0) paid
       FROM customers c LEFT JOIN users u ON u.id=c.owner_id${Wc.w} AND (u.username IS NULL OR u.username<>'admin') GROUP BY c.owner_id ORDER BY deal DESC`, ...W.a));
     qs1.push(B(`SELECT substr(created_at,1,7) ym,COUNT(*) n,
@@ -844,6 +854,7 @@ async function api(req, env, url) {
       FROM customers${W.w} AND pool!='无效' GROUP BY ch ORDER BY n DESC`, ...W.a));
     // 个人转化率：每人 录入/到报价/到定金/到成交/成交额（不含无效 + 含无效，各算一版转化率）
     qs1.push(B(`SELECT c.owner_id,u.name,COUNT(c.id) n,
+      SUM(CASE WHEN c.grade IN ('A','B','C') THEN 1 ELSE 0 END) intent,
       SUM(CASE WHEN c.stage!='新增客户' THEN 1 ELSE 0 END) touch,
       SUM(CASE WHEN c.max_rank>=3 THEN 1 ELSE 0 END) quote, SUM(CASE WHEN c.max_rank>=4 THEN 1 ELSE 0 END) dep,
       SUM(CASE WHEN c.stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win, COALESCE(SUM(c.deal_amount),0) deal,
@@ -887,6 +898,7 @@ async function api(req, env, url) {
         winRate: pct(r.win, r.n),            // 成交率（含无效）：成交 / 全部录入
         winRateValid: pct(r.win, valid),     // 净成交率：成交 / 有效客户
         quoteRate: pct(r.quote, r.n), depRate: pct(r.dep, r.n), voidRate: pct(r.void, r.n),
+        intentRate: pct(r.intent, r.n),
         paid: r.paid || 0, unpaid: r.unpaid || 0, deliv: dlvByOwner[key] || 0,
         collectRate: pct(r.paid || 0, r.deal || 0) };
     });
@@ -901,8 +913,10 @@ async function api(req, env, url) {
     const totQuote = fn("方案报价");
     const totTouch = totN - fnRaw("新增客户");
     const conv = { n: totN, valid: totN - (pools.find(x => x.pool === "无效") || { n: 0 }).n,
+      intent: amt.intent || 0,
       touch: totTouch, quote: totQuote, dep: totDep, win: totWin,
       touchRate: pct(totTouch, totN), quoteRate: pct(totQuote, totN), depRate: pct(totDep, totN),
+      intentRate: pct(amt.intent || 0, totN),
       winRate: pct(totWin, totN), winRateValid: pct(totWin, totN - (pools.find(x => x.pool === "无效") || { n: 0 }).n) };
     return json({ range: { from, to, label: range ? range.label : (from || to ? "自定义" : "全部") }, funnel, pools, amt,
       byOwner: R(3), cohort: R(4), warn: warn || {}, chans, people, trend: R(9), conv,

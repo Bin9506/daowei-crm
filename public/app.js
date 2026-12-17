@@ -272,10 +272,13 @@ async function viewBoard(v){
 
 async function viewList(v){
   const f = S.cache.listFilter || (S.cache.listFilter={});
+  if(!S.cache.owners){ try{ S.cache.owners=(await api('/owners')).rows||[]; }catch(e){ S.cache.owners=[]; } }
+  const owners = S.cache.owners;
   const qs = new URLSearchParams(Object.entries(f).filter(([,x])=>x)).toString();
   v.innerHTML=phead('客户', null, viewSwitch('list')) + `<div class="card">
     <div class="filters">
       <div class="fw"><input id="lfq" placeholder="搜姓名 / 电话 / 小区" value="${esc(f.q||'')}" oninput="setF('q',this.value)"></div>
+      <select onchange="setF('owner',this.value)"><option value="">全部负责人</option>${owners.map(o=>`<option value="${o.id}" ${String(f.owner)===String(o.id)?'selected':''}>${esc(o.name||('#'+o.id))}</option>`).join('')}</select>
       <select onchange="setF('stage',this.value)"><option value="">全部阶段</option>${S.stages.map(s=>`<option ${f.stage===s?'selected':''}>${s}</option>`).join('')}</select>
       <select onchange="setF('pool',this.value)"><option value="">全部池</option>${S.pools.map(s=>`<option ${f.pool===s?'selected':''}>${s}</option>`).join('')}</select>
       <select onchange="setF('grade',this.value)"><option value="">全部意向</option>${['A','B','C'].map(g=>`<option ${f.grade===g?'selected':''}>${g}</option>`).join('')}</select>
@@ -316,6 +319,7 @@ async function viewList(v){
   ${rows.length?'':emptyBox('没有符合条件的客户')}`;
 }
 function resetFilter(){ S.cache.listFilter = {}; if(S.tab==='list') viewList($('#view')); }
+function renderPersonConv(v){ const list=S.cache.pcPeople||[]; const p=list.find(x=>String(x.id)===String(v))||list[0]; if(!p||!S.convTrio) return; const el=$('#pcBody'); if(el) el.innerHTML=S.convTrio(p.intent,p.dep,p.win,p.n); }
 
 async function viewWarn(v){
   v.innerHTML='<p class="hint">加载中…</p>';
@@ -403,6 +407,28 @@ async function viewStats(v){
   };
   const donut = (pct, color, label, sub, big) => `<div class="donut">${ring(pct, color, big, label)}<div class="ds">${sub}</div></div>`;
 
+  /* 意向 / 定金 / 成交 三环 + 堆叠比例条：简洁直观看出各环节占比 */
+  const convTrio = (intent, dep, win, n) => {
+    const col = { intent:'#2f6bff', dep:'#d97706', win:'#0c9d3f' };
+    const pc = (v)=> n? Math.round(v/n*1000)/10 : 0;
+    const seg = (v)=> n? (v/n*100) : 0;
+    const rows = [
+      ['意向客户', intent, col.intent, '有 A/B/C 意向等级'],
+      ['定金客户', dep, col.dep, '已交定金 / 首款'],
+      ['成交客户', win, col.win, '阶段为成交及之后'],
+    ];
+    return `<div class="donuts" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+      ${rows.map(([lab,v,co,tip])=>donut(pc(v), co, lab, `${v} 户 / 总 ${n} 户`, pc(v)+'%')).join('')}
+    </div>
+    <div class="convbar" style="display:flex;height:14px;border-radius:8px;overflow:hidden;margin:16px 0 8px;background:#eceff5">
+      ${rows.map(([lab,v,co])=>seg(v)>0?`<div title="${lab} ${v} 户 ${pc(v)}%" style="width:${seg(v)}%;background:${co};transition:width .6s ease"></div>`:'').join('')}
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--mut)">
+      ${rows.map(([lab,v,co])=>`<span style="display:inline-flex;align-items:center;gap:6px"><i style="width:10px;height:10px;border-radius:3px;background:${co};display:inline-block"></i>${lab} <b style="color:var(--fg);font-variant-numeric:tabular-nums">${pc(v)}%</b> <span style="opacity:.7">(${v}户)</span></span>`).join('')}
+    </div>`;
+  };
+  S.convTrio = convTrio;
+
   /* 阶段漏斗（人工 + 比例）*/
   const maxN = Math.max(1, ...s.funnel.map(x=>x.n));
   const funnelRow = (label, n, prevN, color) => `<div class="frow"><span class="fl"><i style="background:${color}"></i>${label}</span>
@@ -411,6 +437,7 @@ async function viewStats(v){
       ${prevN?`<div class="hint" style="margin:-4px 0 6px 94px;font-size:11.5px">本步转化 <b style="color:${color}">${pctTxt(n,prevN)}</b></div>`:''}`;
 
   const people = (s.people||[]).slice().sort((a,b)=> (b.win-a.win) || (b.n-a.n));
+  S.cache.pcPeople = people.map(p=>({id:(p.owner_id==null?'':p.owner_id),name:p.name||'未分配',intent:p.intent||0,dep:p.dep||0,win:p.win||0,n:p.n||0}));
   const maxDeal = Math.max(1, ...people.map(p=>p.deal||0));
 
   $('#statBody').innerHTML = `
@@ -427,14 +454,18 @@ async function viewStats(v){
   <p class="hint" style="margin:-4px 0 16px">成交金额环比：${up(s.amt.deal, s.prev.deal)||'<span class="hint">上一周期没有成交，无法对比</span>'}
     ${s.yoy&&s.yoy.from?` · 同比（${s.yoy.from} ~ ${s.yoy.to}）：${up(s.amt.deal, s.yoy.deal)||'<span class="hint">去年同期没有成交</span>'}`:''}</p>
 
-  <div class="card"><h3>整体转化 <span class="hint" style="font-weight:400">环形＝各环节占全部录入客户的比例</span></h3>
-    <div class="donuts">
-      ${donut(c.touchRate, '#2f6bff', '跟进率', `已跟进 <em>${c.touch}</em> / ${c.n} 户`, c.touchRate+'%')}
-      ${donut(c.quoteRate, '#7a2fd6', '报价率', `出过报价 <em>${c.quote}</em> / ${c.n} 户`, c.quoteRate+'%')}
-      ${donut(c.depRate, '#d97706', '定金率', `已交定金 <em>${c.dep}</em> / ${c.n} 户`, c.depRate+'%')}
-      ${donut(c.winRate, '#0c9d3f', '成交率', `成交 <em>${c.win}</em> / ${c.n} 户`, c.winRate+'%')}
+  <div class="card"><h3>整体转化 <span class="hint" style="font-weight:400">意向 · 定金 · 成交 各占全部录入客户的比例</span></h3>
+    ${convTrio(c.intent||0, c.dep, c.win, c.n)}
+    <p class="hint" style="margin:12px 0 0">报价率 <b>${c.quoteRate}%</b> · 净成交率（剔除无效）<b>${c.winRateValid}%</b> · 有效客户 ${c.valid} 户 · 无效 ${Math.max(0,c.n-c.valid)} 户 · 定金 → 成交 <b>${pctTxt(c.win,c.dep)}</b></p>
+  </div>
+
+  <div class="card"><h3>个人转化 <span class="hint" style="font-weight:400">选一个负责人，看他的意向 · 定金 · 成交占其客户总数的比例</span></h3>
+    ${people.length?`<div style="margin-bottom:14px;max-width:340px">
+      <select id="pcOwner" onchange="renderPersonConv(this.value)" style="width:100%">
+        ${people.map((p,i)=>`<option value="${p.owner_id==null?'':p.owner_id}" ${i===0?'selected':''}>${esc(p.name||'未分配')} · ${p.n} 户</option>`).join('')}
+      </select>
     </div>
-    <p class="hint" style="margin:12px 0 0">净成交率（剔除无效客户）<b>${c.winRateValid}%</b> · 有效客户 ${c.valid} 户 · 无效 ${Math.max(0,c.n-c.valid)} 户 · 定金 → 成交 <b>${pctTxt(c.win,c.dep)}</b> · 报价 → 成交 <b>${pctTxt(c.win,c.quote)}</b></p>
+    <div id="pcBody">${(()=>{ const p=people[0]; return convTrio(p.intent||0, p.dep, p.win, p.n); })()}</div>`:emptyBox('这个时间段内还没有个人数据')}
   </div>
 
   <div class="card"><h3>关键四步 <span class="hint" style="font-weight:400">每步之间掉了多少人</span></h3>
