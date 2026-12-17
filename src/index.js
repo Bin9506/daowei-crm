@@ -102,7 +102,7 @@ const trashCut = (days = TRASH_DAYS) => nowCN().replace(/^(\d{4}-\d{2}-\d{2})/, 
 async function purgeCustomerIds(env, ids) {
   for (const id of ids) {
     const pkeys = await all(env, "SELECT photo_key k FROM deliveries WHERE customer_id=? AND photo_key IS NOT NULL UNION SELECT proof_key k FROM payments WHERE customer_id=? AND proof_key IS NOT NULL", id, id);
-    for (const t of ["quotes", "payments", "followups", "deliveries"]) await run(env, `DELETE FROM ${t} WHERE customer_id=?`, id);
+    for (const t of ["quotes", "payments", "followups", "deliveries", "customer_stage_logs"]) await run(env, `DELETE FROM ${t} WHERE customer_id=?`, id);
     for (const k of pkeys) await run(env, "DELETE FROM photos WHERE key=?", k.k);
     await run(env, "DELETE FROM photos WHERE cid=?", id);
     await run(env, "DELETE FROM customers WHERE id=?", id);
@@ -136,6 +136,23 @@ async function audit(env, actor, entity, entityId, action, from, to, reason) {
   await run(env, "INSERT INTO audit(at,actor_id,actor_name,entity,entity_id,action,from_val,to_val,reason) VALUES(?,?,?,?,?,?,?,?,?)",
     nowCN(), actor?.id || null, actor?.name || "系统", entity, entityId, action,
     from == null ? "" : String(from), to == null ? "" : String(to), reason || "");
+}
+
+/* 客户阶段起止：进入阶段时开一条（started_at），离开时补 ended_at */
+async function openStageLog(env, customerId, stage, actor, at) {
+  const now = at || nowCN();
+  await run(env, "INSERT INTO customer_stage_logs(customer_id,stage,started_at,actor_id,actor_name,created_at) VALUES(?,?,?,?,?,?)",
+    customerId, stage, now, actor?.id || null, actor?.name || "系统", now);
+}
+async function closeStageLog(env, customerId, at) {
+  const now = at || nowCN();
+  await run(env, "UPDATE customer_stage_logs SET ended_at=? WHERE customer_id=? AND ended_at IS NULL", now, customerId);
+}
+/* 阶段流转：关闭旧阶段 + 打开新阶段 */
+async function logStageChange(env, customerId, toStage, actor, at) {
+  const now = at || nowCN();
+  await closeStageLog(env, customerId, now);
+  await openStageLog(env, customerId, toStage, actor, now);
 }
 
 // 销售只能看自己名下
@@ -331,7 +348,7 @@ async function loadCustomer(env, me, id) {
   if (!c) return null;
   if (isSales(me) && c.owner_id !== me.id) return null;
   const owner = c.owner_id ? await one(env, "SELECT id,name FROM users WHERE id=?", c.owner_id) : null;
-  const [quotes, payments, followups, deliveries, logs, projects] = await Promise.all([
+  const [quotes, payments, followups, deliveries, logs, projects, stageLogs] = await Promise.all([
     all(env, "SELECT * FROM quotes WHERE customer_id=? ORDER BY seq,id", id),
     all(env, "SELECT * FROM payments WHERE customer_id=? ORDER BY pay_date,id", id),
     all(env, "SELECT f.*,u.name uname FROM followups f LEFT JOIN users u ON u.id=f.user_id WHERE f.customer_id=? ORDER BY f.at DESC,f.id DESC", id),
@@ -339,6 +356,7 @@ async function loadCustomer(env, me, id) {
     all(env, "SELECT * FROM audit WHERE entity='customer' AND entity_id=? ORDER BY id DESC LIMIT 30", id),
     all(env, `SELECT p.id,p.name,p.stage,p.status,p.owner_id,p.assignee_id,p.workflow,o.name owner_name,a.name assignee_name,p.next_step,p.due_date
       FROM projects p LEFT JOIN users o ON o.id=p.owner_id LEFT JOIN users a ON a.id=p.assignee_id WHERE p.customer_id=? ORDER BY p.id DESC`, id),
+    all(env, "SELECT * FROM customer_stage_logs WHERE customer_id=? ORDER BY id", id),
   ]);
   // 关联订单：补当前阶段岗位名与责任人头像（前端直接展示）
   let wf = null;
@@ -354,7 +372,7 @@ async function loadCustomer(env, me, id) {
     stage_name: stageRoleName(p, p.stage),
     current_name: p.assignee_name || p.owner_name || null,
   }));
-  return { ...c, owner_name: owner?.name || null, quotes, payments, followups, deliveries, audit: logs, projects: projectsOut };
+  return { ...c, owner_name: owner?.name || null, quotes, payments, followups, deliveries, audit: logs, projects: projectsOut, stage_logs: stageLogs };
 }
 
 /* ---------------- 池子流转 ---------------- */
@@ -584,6 +602,7 @@ async function api(req, env, url) {
       b.community || "", b.house_type || "", Number(b.area) || 0, b.style || "", b.grade || "", b.measure_at || "", b.decorate_stage || "", b.wechat || "", Number(b.budget) || 0);
     const id = r.meta.last_row_id;
     await run(env, "UPDATE customers SET code=? WHERE id=? AND code IS NULL", "C" + String(id).padStart(4, "0"), id);
+    await openStageLog(env, id, stage, me);
     await audit(env, me, "customer", id, "create", "", stage, "");
     return json({ ok: true, id });
   }
@@ -620,6 +639,7 @@ async function api(req, env, url) {
           String(r.community || "").trim(), String(r.house_type || "").trim(), Number(r.area) || 0, String(r.style || "").trim(), grade, "", "", String(r.wechat || "").trim(), Number(r.budget) || 0);
         const id = res.meta.last_row_id;
         await run(env, "UPDATE customers SET code=? WHERE id=? AND code IS NULL", "C" + String(id).padStart(4, "0"), id);
+        await openStageLog(env, id, stage, me);
         if (pn) seen.add(pn);
         out.ok++;
       } catch (e) {
@@ -670,6 +690,7 @@ async function api(req, env, url) {
       sets.push("stage=?", "stage_rank=?", "max_rank=?");
       args.push(b.stage, rank, Math.max(rank, c.max_rank));
       await audit(env, me, "customer", id, "stage", c.stage, b.stage, b.reason || "");
+      await logStageChange(env, id, b.stage, me);
     }
     if (b.pool && b.pool !== c.pool) {
       if (!POOLS.includes(b.pool)) return bad("池状态不合法");
@@ -873,6 +894,8 @@ async function api(req, env, url) {
     else qs1.push(B("SELECT 0 deal,0 n"));
     if (Y) qs1.push(B(`SELECT COALESCE(SUM(deal_amount),0) deal,COUNT(*) n,SUM(CASE WHEN stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win FROM customers${Y.w}`, ...Y.a));
     else qs1.push(B("SELECT 0 deal,0 n"));
+    // 各负责人的九段漏斗原始分布（按 owner_id + stage 分组）
+    qs1.push(B(`SELECT c.owner_id, c.stage, COUNT(*) n FROM customers c${Wc.w} AND c.pool!='无效' GROUP BY c.owner_id, c.stage`, ...W.a));
 
     const rs = await env.DB.batch(qs1);
     const R = i => rs[i].results || [];
@@ -904,6 +927,22 @@ async function api(req, env, url) {
     });
     const prevAmt = R(10)[0] || { deal: 0, n: 0, win: 0 };
     const yoyAmt = R(11)[0] || { deal: 0, n: 0, win: 0 };
+    // 各负责人九段漏斗（累计到达，口径与团队漏斗一致）
+    const funnelByOwner = (() => {
+      const groups = {};
+      for (const r of R(12)) {
+        const key = r.owner_id == null ? "null" : String(r.owner_id);
+        (groups[key] = groups[key] || {})[r.stage] = r.n;
+      }
+      return Object.keys(groups).map(key => {
+        const raw = STAGES.map(x => ({ stage: x, n: groups[key][x] || 0 }));
+        const acc = [];
+        let a = 0;
+        for (let i = STAGES.length - 1; i >= 0; i--) { a += raw[i].n; acc[i] = { stage: STAGES[i], n: a }; }
+        const p = R(6).find(x => (x.owner_id == null ? "null" : String(x.owner_id)) === key);
+        return { owner_id: key === "null" ? null : Number(key), name: p?.name || "未分配", funnel: acc };
+      }).sort((x, y) => y.funnel[STAGES.length - 1].n - x.funnel[STAGES.length - 1].n);
+    })();
     // 总转化率：录入 → 抵达各段 → 成交 / 定金（漏斗已累计，直接取累计值）
     const fn = k => (funnel.find(x => x.stage === k) || { n: 0 }).n;
     const fnRaw = k => (funnelRaw.find(x => x.stage === k) || { n: 0 }).n;
@@ -922,7 +961,7 @@ async function api(req, env, url) {
       byOwner: R(3), cohort: R(4), warn: warn || {}, chans, people, trend: R(9), conv,
       prev: { deal: prevAmt.deal || 0, n: prevAmt.n || 0, win: prevAmt.win || 0 },
       yoy: { deal: yoyAmt.deal || 0, n: yoyAmt.n || 0, win: yoyAmt.win || 0, from: yr ? yr.from : "", to: yr ? yr.to : "" },
-      stages: STAGES, channels: await loadChannels(env) });
+      stages: STAGES, channels: await loadChannels(env), funnelByOwner });
   }
 
   /* 工作台：今日待办 + 目标 + 趋势（D1 batch：8 条 SQL 一次往返） */

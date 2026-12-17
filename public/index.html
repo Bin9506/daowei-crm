@@ -843,6 +843,7 @@ const esc = s => String(s==null?'':s).replace(/[&<>"']/g, m=>({'&':'&amp;','<':'
 const money = n => (Number(n)||0).toLocaleString('zh-CN',{maximumFractionDigits:0});
 const moneyOr = n => (Number(n)||0) ? '¥'+money(n) : '';
 const dt = t => (t||'').replace('T',' ').slice(0,10);
+const dtm = t => (t||'').replace('T',' ').slice(0,16);
 const stageCls = st => 'p' + Math.max(1, S.stages.indexOf(st)+1);
 const stageHex = st => STAGEHEX[S.stages.indexOf(st)] || '#c9cdd4';
 const hasPerm = k => (S.perms||[]).includes(k);

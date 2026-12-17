@@ -436,6 +436,25 @@ async function viewStats(v){
       <span class="fn">${n}</span></div>
       ${prevN?`<div class="hint" style="margin:-4px 0 6px 94px;font-size:11.5px">本步转化 <b style="color:${color}">${pctTxt(n,prevN)}</b></div>`:''}`;
 
+  /* 九段漏斗按负责人筛选：只在前端切数据，不重复请求 */
+  const fnStages = s.stages, fnByOwner = s.funnelByOwner || [];
+  S.renderFunnel = (val) => {
+    const box = $('#fnBody'); if(!box) return;
+    let funnel = s.funnel;
+    if(val){ const o = fnByOwner.find(x=>(x.owner_id==null?'null':String(x.owner_id))===String(val)); if(o) funnel = o.funnel; }
+    const mx = Math.max(1, ...funnel.map(x=>x.n));
+    box.innerHTML = fnStages.map((st,i)=>{
+      const n = (funnel.find(x=>x.stage===st)||{}).n||0;
+      const pv = i ? ((funnel.find(x=>x.stage===fnStages[i-1])||{}).n||0) : 0;
+      const color = stageHex(st);
+      return `<div class="frow"><span class="fl"><i style="background:${color}"></i>${st}</span>
+        <div class="fbar"><div style="width:${Math.round(n/mx*100)}%;background:${color}"></div></div>
+        <span class="fn">${n}</span></div>
+        ${pv?`<div class="hint" style="margin:-4px 0 6px 94px;font-size:11.5px">本步转化 <b style="color:${color}">${pctTxt(n,pv)}</b></div>`:''}`;
+    }).join('');
+  };
+  window.renderFunnel = S.renderFunnel;
+
   const people = (s.people||[]).slice().sort((a,b)=> (b.win-a.win) || (b.n-a.n));
   S.cache.pcPeople = people.map(p=>({id:(p.owner_id==null?'':p.owner_id),name:p.name||'未分配',intent:p.intent||0,dep:p.dep||0,win:p.win||0,n:p.n||0}));
   const maxDeal = Math.max(1, ...people.map(p=>p.deal||0));
@@ -500,9 +519,15 @@ async function viewStats(v){
       <span class="pv">¥${money(p.deal)}</span><span class="pc">${p.win} 单</span></div>`).join(''):emptyBox('没有数据')}</div>
 
     <div class="card"><h3>九段漏斗 <span class="hint" style="font-weight:400">累计到达该阶段及以上的人数 · 括号内是相对上一步的转化</span></h3>
-    ${s.stages.map((st,i)=>{const n=(s.funnel.find(x=>x.stage===st)||{}).n||0;
+    ${(s.funnelByOwner||[]).length?`<div style="margin-bottom:12px;max-width:340px">
+      <select id="fnOwner" onchange="renderFunnel(this.value)" style="width:100%">
+        <option value="">全部负责人（团队）</option>
+        ${s.funnelByOwner.map(o=>`<option value="${o.owner_id==null?'null':o.owner_id}">${esc(o.name)} · ${o.funnel[s.stages.length-1].n} 人</option>`).join('')}
+      </select>
+    </div>`:''}
+    <div id="fnBody">${s.stages.map((st,i)=>{const n=(s.funnel.find(x=>x.stage===st)||{}).n||0;
       const pv=i?((s.funnel.find(x=>x.stage===s.stages[i-1])||{}).n||0):0;
-      return funnelRow(st, n, pv, stageHex(st));}).join('')}</div>
+      return funnelRow(st, n, pv, stageHex(st));}).join('')}</div></div>
   </div>
 
   <div class="card"><h3>渠道转化率 <span class="hint" style="font-weight:400">哪个渠道来的人最能成单</span></h3>
@@ -786,6 +811,13 @@ async function custTab(t){
         ${S.pools.map(s=>`<option ${c.pool===s?'selected':''}>${s}</option>`).join('')}</select></div>
         ${isMgr?`<div><label>改负责人</label><select id="sOwner" onchange="chOwner(${c.id},this.value)"><option value="">—</option></select></div>`:''}
       </div>
+    </div>
+    <div class="card" style="margin-bottom:12px"><h3>阶段起止记录 <span class="hint" style="font-weight:400">每次进入阶段的开始时间，离开 / 结束时补结束时间</span></h3>
+      ${(c.stage_logs||[]).length?`<table class="mob"><thead><tr><th>阶段</th><th>开始时间</th><th>结束时间</th></tr></thead><tbody>
+        ${c.stage_logs.map(l=>`<tr style="--sc:${stageHex(l.stage)}"><td class="t" data-l="阶段"><b>${esc(l.stage)}</b></td>
+          <td data-l="开始时间">${esc(dtm(l.started_at))}</td>
+          <td data-l="结束时间">${l.ended_at?esc(dtm(l.ended_at)):'<span class="tag acc">进行中</span>'}</td></tr>`).join('')}
+      </tbody></table>`:emptyBox('暂无阶段记录')}
     </div>${zone}`;
   } else if(t==='follow'){
     body = `
@@ -1715,6 +1747,13 @@ async function projTab(t){
       </div>
       ${!canAdv&&!canEdit?'<p class="hint" style="margin:10px 0 0">当前角色没有推进或登记权限。</p>':''}
     </div>
+    <div class="card" style="margin-bottom:12px"><h3>各阶段起止 <span class="hint" style="font-weight:400">进入阶段的时间 / 离开阶段的时间（日期 时分）</span></h3>
+      ${(d.stage_times||[]).length?`<table class="mob"><thead><tr><th>阶段</th><th>开始时间</th><th>结束时间</th></tr></thead><tbody>
+        ${d.stage_times.map(s=>`<tr><td class="t" data-l="阶段"><b>${esc(s.stage_name)}</b></td>
+          <td data-l="开始时间">${esc(dtm(s.started_at))}</td>
+          <td data-l="结束时间">${s.ended_at?esc(dtm(s.ended_at)):'<span class="tag acc">进行中</span>'}</td></tr>`).join('')}
+      </tbody></table>`:emptyBox('暂无阶段记录')}
+    </div>
     ${p.stage_due_at?`<div class="card" style="margin-bottom:12px"><h3>本阶段截止 <span class="hint" style="font-weight:400">${esc(p.stage_due_at)}</span></h3>${p.stage_due_reason?`<p class="hint">调整原因：${esc(p.stage_due_reason)}</p>`:''}${active&&hasPerm('project.advance')?`<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><input id="sdDue" type="date" value="${esc(p.stage_due_at)}" style="max-width:160px"><input id="sdReason" placeholder="调整截止的原因"><button class="sm" onclick="saveStageDue(${p.id})">调整截止</button></div>`:''}</div>`:''}
     <div class="card" style="margin-bottom:12px"><h3>安装安排 <span class="hint" style="font-weight:400">师傅 / 进场时间</span></h3>
       ${p.installer_name||p.install_at ? `<p class="hint" style="margin:0 0 8px">当前：${esc(p.installer_name||'未指定师傅')} ${esc(p.installer_phone||'')}${p.install_at?' · 进场 '+esc(p.install_at):''}</p>` : '<p class="hint" style="margin:0 0 8px">尚未安排师傅和进场时间</p>'}
@@ -1726,7 +1765,7 @@ async function projTab(t){
       </div>` : ''}
     </div>
     <div class="card"><h3>记录 · ${d.nodes.length}</h3>${d.nodes.map(n=>`<div class="tl-item">
-        <div class="th"><b>${KIND[n.kind]||esc(n.kind)}</b><span>${dt(n.created_at)} · ${esc(n.actor_name||'')}</span></div>
+        <div class="th"><b>${KIND[n.kind]||esc(n.kind)}</b><span>${dtm(n.created_at)} · ${esc(n.actor_name||'')}</span></div>
         ${n.from_stage?`<p class="tc">${esc(projStage(wf,n.from_stage))} → ${esc(projStage(wf,n.to_stage))}${n.reason?` <span class="hint">（${esc(n.reason)}）</span>`:''}</p>`:''}
         ${(n.planned_at||n.done_at)?`<p class="tc">计划 ${esc(n.planned_at||'—')}${n.done_at?` · 实际完成 ${esc(n.done_at)}`:' · <span class="tag">未完成</span>'}</p>`:''}
         ${n.note?`<p class="tc">${esc(n.note)}</p>`:''}

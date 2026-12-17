@@ -214,7 +214,20 @@ export async function projectRoutes(ctx) {
       q("SELECT * FROM project_handovers WHERE project_id=? ORDER BY id DESC", pr.id).all(),
     ]);
     const stageChecklist = checklistFor(pr.stage); const nextStage = wf.stages[idxOf(wf, pr.stage) + 1] || null;
+    // 各阶段起止（由节点时间派生）：进入时间=该阶段起始节点时间，结束时间=下一阶段节点时间
+    const ascNodes = (nodes.results || []).slice().reverse();
+    let curKey = wf.stages[0]?.key, curStart = pr.created_at, curActor = null;
+    const stageTimes = [];
+    for (const n of ascNodes) {
+      if ((n.kind === "stage" || n.kind === "correct") && n.to_stage) {
+        if (curKey) stageTimes.push({ stage_key: curKey, started_at: curStart, ended_at: n.created_at, actor_name: curActor });
+        curKey = n.to_stage; curStart = n.created_at; curActor = n.actor_name || null;
+      }
+    }
+    if (curKey) stageTimes.push({ stage_key: curKey, started_at: curStart, ended_at: null, actor_name: curActor });
+    for (const st of stageTimes) st.stage_name = stageName(wf, st.stage_key);
     return json({ project: { ...pr, stage_name: stageName(wf, pr.stage), stage_index: idxOf(wf, pr.stage) }, workflow: wf, stage_checklist: stageChecklist, require_handover: stageChecklist.length > 0 && !!nextStage,
+      stage_times: stageTimes,
       nodes: nodes.results || [], attachments: atts.results || [], issues: issues.results || [], acceptances: accepts.results || [],
       payments: pays.results || [], order_paid,
       handovers: (handovers.results || []).map(h => { let c = null; try { c = JSON.parse(h.checklist_json); } catch {} return { ...h, checklist: c }; }) });
