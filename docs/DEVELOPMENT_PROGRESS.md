@@ -3,7 +3,7 @@
 > 每个阶段结束后更新本文件；其他开发窗口接手前先读这里，避免重复开发。
 
 ## 当前阶段
-第一阶段：基础缺陷与数据准确性（进行中，本分支完成第一轮）
+第二阶段：全局 UI 与交互重构（进行中，`feat/v2-ui` 完成第一轮）；第一阶段第一轮已在 `fix/v2-phase1` 完成
 
 ## 分支与协作
 - 开发分支：`fix/v2-phase1`（基于 `fix/v2-foundation@f0c6bc9`，独立 worktree `C:\Users\Robin\home\keflow-v2-phase1`）
@@ -11,7 +11,19 @@
 - `fix/v2-foundation` 上的 `9caf251`（baseline）相对 main 少了 4 项已上线功能（总经理/董事长老板级角色、客户列表方案/深化进度列、意向·定金·成交三环图、九段漏斗按负责人筛选）。**2026-12-17 决定：暂不恢复**，后续阶段再定。
 - 另有开发窗口在 `C:\Users\Robin\home\keflow-v2` 目录工作（16:08 提交 f0c6bc9），本阶段全部在独立 worktree 完成，未改该目录。
 
-## 本轮已完成（第一阶段第一轮）
+## 第二阶段第一轮已完成（分支 feat/v2-ui，2026-12-17）
+| 规划条目 | 处理 | 修改文件 |
+|---|---|---|
+| 统一设计变量 | `:root` 建立规范色板（主色 #2563EB / 文字 #172033 / 辅助 #64748B / 背景 #F5F7FA / 卡片 #FFF / 边框 #E5E7EB / 成功 #16A34A / 警告 #F59E0B / 异常 #DC2626 / 信息 #0284C7）与尺寸变量（导航 224/64、顶栏 60、间距 16、圆角 12/8、标题 23、模块 15、正文 14、辅助 12.5、指标 28、行高 46）；旧变量名映射到新变量，其余 CSS 不用改 | public/index.html |
+| 布局硬编码色 | 侧栏/顶栏/卡片/看板列/折叠按钮等布局级硬编码色全部改为变量（图表系列色暂保留） | public/index.html |
+| 响应式网格 | 指标卡 `auto-fit minmax(232px)`：2560 宽 7 列、1920 宽 6 列、1440/1280 宽 4 列、1024 宽 3 列、平板/手机 2 列；分析区 ≤1100 单列；待办区 ≥2200 三列 | public/index.html |
+| 统一卡片 | 卡片圆角/边框/阴影/间距统一走变量；标题 15px | public/index.html |
+| 统一表格 | 正文 14px、单元格 12px 内边距（行高约 48px） | public/index.html |
+| 弹窗/抽屉 | ≤900px 弹窗改为贴底抽屉（上圆角 16、最高 88vh、上滑动画） | public/index.html |
+| 空/加载状态 | 新增 `loadingBox()`（旋转指示 + 主色），替换全部 12 处「加载中…」占位；空状态颜色走变量 | public/index.html、public/app.js |
+| 顶部导航 | 高度/内边距走变量；≥2200 搜索框加宽 | public/index.html |
+
+## 第一阶段第一轮已完成（fix/v2-phase1）
 | 规划条目 | 处理 | 修改文件 |
 |---|---|---|
 | 4.2 待办跳转停在工作台 | `render()` 增加 `warn` 分支 | public/index.html |
@@ -29,6 +41,7 @@
 | 测试基线 | `smoke_stats` +3（区间过滤、进场过滤、deleted 标记）、`smoke_aftersales` +2（岗位字段）；CI 接入 `smoke_regress`、`smoke_stats` | scripts/*.mjs、.github/workflows/docker.yml |
 
 ## 测试结果（2026-12-17）
+- 第二阶段：7 个视口（2560/1920/1440/1280/1024/768/390）× 8 个页面真实浏览器检查 58 项全部通过（无横向溢出、指标卡列数、标题/指标字号、卡片圆角、表格行高、侧栏 224/折叠 64、手机底部导航、弹窗抽屉、加载态、设计变量生效）；截图在 `docs/phase2/`；接口冒烟 331 项仍全过
 - 接口冒烟：14 个脚本全部通过，共 331 项断言（aftersales 20、delivery 28、finance 31、fixes 16、flow 24、hr 20、issues 41、messaging 24、orderflow 17、p0p1 51、regress 11、stats 12、transfer 24、verify_perms 12）
 - 真实浏览器（Chrome 158 headless，隔离测试库，20 项全部通过）：待办跳转、宽屏 2560 用满/管理页 1160、关键四步铺满、售后岗位显示、已离职标注、零成交不排名、退出清理、切换账号回工作台、销售导航无管理入口、无权限无设置提示、手机「更多」含退出登录
 - 截图：`docs/phase1/`（02 宽屏工作台、03 统计关键四步、08 手机更多菜单）
@@ -43,7 +56,10 @@
 
 ## 下一步
 - 第一阶段剩余：登录后性能基线测量；人事/交付线上角色配置核对（需线上库只读查询授权）
-- 第二阶段：统一设计变量、导航、卡片/表格/筛选组件、宽屏与移动端适配
+- 第二阶段剩余：筛选工具栏/日期选择器/分页/状态标签的组件级统一、图表配色改为变量、顶部搜索在手机端的宽度、平板横屏（1024）侧栏可折叠为图标栏
 
-## 修改文件
+## 修改文件（第二阶段第一轮）
+public/index.html、public/app.js、docs/DEVELOPMENT_PROGRESS.md、docs/TEST_REPORT.md、docs/phase2/*.png
+
+## 修改文件（第一阶段第一轮）
 public/index.html、public/app.js、public/issues.js、src/index.js、src/issues.js、scripts/smoke_stats.mjs、scripts/smoke_aftersales.mjs、.github/workflows/docker.yml、docs/DEVELOPMENT_PROGRESS.md、docs/TEST_REPORT.md、docs/phase1/*.png

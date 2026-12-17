@@ -32,7 +32,7 @@ function go(t){ const ok=[...navTabs().map(x=>x[0]),'board']; if(!ok.includes(t)
 
 async function viewHome(v){
   let d = S.dash;
-  if(!d) v.innerHTML='<p class="hint">加载中…</p>';
+  if(!d) v.innerHTML=loadingBox();
   try{ if(!d) d = await api('/dashboard'); }
   catch(e){
     d = await api('/customers').then(()=>({today:'',mine:0,goal:0,todoDue:[],overdue:[],staleQuote:[],receivable:[],trend:[],rank:[],stageDist:[],poolDist:[],flow:[],month:{},cash:{},installs:0}))
@@ -226,7 +226,7 @@ async function viewHome(v){
 }
 
 async function viewBoard(v){
-  v.innerHTML='<p class="hint">加载中…</p>';
+  v.innerHTML=loadingBox();
   const r = await api('/customers');
   const rows = r.rows.filter(x=>x.pool!=='无效');
   S.cache.boardRows = rows;
@@ -290,7 +290,7 @@ async function viewList(v){
       ${hasPerm('cust.create')?`<button class="sm" onclick="askImport()">批量导入</button>`:''}
       <button class="sm ghost" onclick="resetFilter()">清空筛选</button>
       <span class="hint" id="listHint" style="margin-left:auto"></span>
-    </div></div><div id="listBody" class="card"><p class="hint">加载中…</p></div>`;
+    </div></div><div id="listBody" class="card">${loadingBox()}</div>`;
   const r = await api('/customers?'+qs);
   const rows = r.rows; LAST_ROWS = rows;
   const hint = $('#listHint'); if(hint) hint.textContent = `当前 ${rows.length} 条`;
@@ -319,7 +319,7 @@ async function viewList(v){
 function resetFilter(){ S.cache.listFilter = {}; if(S.tab==='list') viewList($('#view')); }
 
 async function viewWarn(v){
-  v.innerHTML='<p class="hint">加载中…</p>';
+  v.innerHTML=loadingBox();
   let res;
   try{ res = await api('/reservoir'); }
   catch(e){ v.innerHTML=`<div class="err">加载失败：${esc(e.message)}</div>`; return; }
@@ -383,7 +383,7 @@ async function viewStats(v){
     <div class="seg">${PRESETS.map(([k,t])=>`<button class="${activeKey===k?'pri':''}" onclick="setRange('${k}')">${t}</button>`).join('')}</div>
     <div class="rangebar${custom?' on':''}"><span class="rb-k">自定义</span> <input type="date" value="${f.from||''}" onchange="setSF('from',this.value)"> 至
       <input type="date" value="${f.to||''}" onchange="setSF('to',this.value)"></div>
-  </div><div id="statBody"><p class="hint">加载中…</p></div>`;
+  </div><div id="statBody">${loadingBox()}</div>`;
   let s;
   try{ s = await api('/stats?'+qs); }catch(e){ $('#statBody').innerHTML=`<div class="err">加载失败：${esc(e.message)}</div>`; return; }
 
@@ -518,7 +518,7 @@ async function viewStats(v){
 }
 
 async function viewAdmin(v){
-  v.innerHTML = '<p class="hint">加载中…</p>';
+  v.innerHTML = loadingBox();
   const canUser = hasPerm('user.manage'), canRole = hasPerm('role.manage'), canLog = hasPerm('audit.view');
   const [u, a, tr, emp] = await Promise.all([
     canUser ? api('/users') : Promise.resolve({ rows: [] }),
@@ -682,7 +682,7 @@ ${isAdminAcc ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;
 }
 
 async function openCust(id, tab){
-  openModal('<p class="hint" style="padding:6px 2px">加载中…</p>');
+  openModal(loadingBox());
   let c;
   try{ c = (await api('/customers/'+id)).customer; }catch(e){ $('#modal').innerHTML=`<div class="err">${esc(e.message)}</div>`; return; }
   S.cache.cust = c;
@@ -1640,7 +1640,7 @@ async function viewProj(v){
 }
 
 async function openProj(id){
-  openModal('<p class="hint" style="padding:6px 2px">加载中…</p>');
+  openModal(loadingBox());
   let d; try { d = await api('/projects/'+id); } catch(e){ $('#modal').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   S.cache.proj = d; await projTab(S.cache.projTab || 'info');
 }
@@ -1921,7 +1921,7 @@ function renderFeedCard(){
       <button class="sm pri" onclick="openEventsAll()">查看全部</button>
       <button class="sm ghost" onclick="toggleFeed()">${open?'收起':'展开'}</button>
     </span></h3>
-    <div class="feed" id="feed" style="${open?'':'display:none'}"><p class="hint">加载中…</p></div></div>`;
+    <div class="feed" id="feed" style="${open?'':'display:none'}">${loadingBox()}</div></div>`;
 }
 function toggleFeed(){ S.cache.feedOpen = S.cache.feedOpen === false; const f=document.getElementById('feed'); const card=document.getElementById('feedCard'); if(f){ f.style.display = S.cache.feedOpen ? '' : 'none'; } const b=card&&card.querySelector('h3 button'); if(b) b.textContent = S.cache.feedOpen ? '收起' : '展开'; }
 let FEED_TIMER=null, FEED_SINCE=0;
@@ -2157,7 +2157,7 @@ async function saveClosePrep(id){
 
 /* ================= 财务 ================= */
 async function viewFinance(v){
-  v.innerHTML = '<p class="hint">加载中…</p>';
+  v.innerHTML = loadingBox();
   let d; try{ d = await api('/finance/overview' + (S.cache.finUnQ ? ('?un_q=' + encodeURIComponent(S.cache.finUnQ)) : '')); }catch(e){ v.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   S.cache.finUn = { rows: d.unassigned || [], total: d.unassigned_total || { count: (d.unassigned || []).length, amount: 0 } };
   const canApprove = hasPerm('finance.approve'), canReq = hasPerm('finance.refund') || canApprove;
@@ -2304,7 +2304,7 @@ function resetAppCaches(){ EV_ALL = { rows: [], oldest: 0, hasMore: true }; }
 async function openEventsAll(){
   openModal(`<div class="mhead"><h3>订单实时动态 <span class="hint" style="font-weight:400">按时间倒序 · 可见范围随权限</span></h3>
     <button class="ghost" style="flex:0 0 auto;width:36px;height:36px;padding:0;border-radius:9px;color:var(--mut);font-size:16px;line-height:1" onclick="closeModal()">✕</button></div>
-    <div id="evAllList" class="feed" style="max-height:60vh"><p class="hint">加载中…</p></div>
+    <div id="evAllList" class="feed" style="max-height:60vh">${loadingBox()}</div>
     <div style="margin-top:10px" id="evAllMore"></div>`);
   await eventsAllMore(true);
 }
@@ -2325,7 +2325,7 @@ async function eventsAllMore(reset){
 
 /* ================= 售后（问题单）总览 ================= */
 async function viewIssues(v){
-  v.innerHTML = '<p class="hint">加载中…</p>';
+  v.innerHTML = loadingBox();
   const f = S.cache.issF = S.cache.issF || { status: 'open', type: '', assignee: '', helper: '', overdue: '', q: '', from: '', to: '', page: 0, scope: 'all' };
   const canAll = hasPerm('issue.view_all');
   if (!canAll) f.scope = 'mine';
