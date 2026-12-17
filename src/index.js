@@ -391,7 +391,15 @@ async function loadCustomer(env, me, id) {
   const c = await one(env, "SELECT * FROM customers WHERE id=? AND deleted_at IS NULL", id);
   if (!c) return null;
   const ids = scopeIds(me) || [me.id];
-  if (isSales(me) && !ids.includes(c.owner_id)) return null;
+  if (isSales(me) && !ids.includes(c.owner_id)) {
+    // 非全店权限：本人是客户的方案/深化负责人、设计任务设计师、量房人，或交付项目参与人时，可读该客户
+    const involved =
+      (await one(env, "SELECT 1 x FROM customers WHERE id=? AND (scheme_user_id=? OR detail_user_id=?)", c.id, me.id, me.id)) ||
+      (await one(env, "SELECT 1 x FROM design_tasks WHERE customer_id=? AND (designer_id=? OR created_by=?) LIMIT 1", c.id, me.id, me.id)) ||
+      (await one(env, "SELECT 1 x FROM measure_visits WHERE customer_id=? AND (measurer_id=? OR created_by=?) LIMIT 1", c.id, me.id, me.id)) ||
+      (await one(env, "SELECT 1 x FROM projects p WHERE p.customer_id=? AND (p.owner_id=? OR p.assignee_id=? OR p.created_by=? OR EXISTS(SELECT 1 FROM issues i WHERE i.project_id=p.id AND (i.assignee_id=? OR i.helper_id=? OR i.created_by=?)) OR EXISTS(SELECT 1 FROM project_handovers h WHERE h.project_id=p.id AND h.to_user_id=?)) LIMIT 1", c.id, me.id, me.id, me.id, me.id, me.id, me.id, me.id));
+    if (!involved) return null;
+  }
   const owner = c.owner_id ? await one(env, "SELECT id,name FROM users WHERE id=?", c.owner_id) : null;
   const [quotes, payments, followups, deliveries, logs, projects, stageLogs] = await Promise.all([
     all(env, "SELECT * FROM quotes WHERE customer_id=? ORDER BY seq,id", id),
