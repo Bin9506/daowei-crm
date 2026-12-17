@@ -518,10 +518,20 @@ async function viewStats(v){
 
   /* 阶段漏斗（人工 + 比例）*/
   const maxN = Math.max(1, ...s.funnel.map(x=>x.n));
-  const funnelRow = (label, n, prevN, color) => `<div class="frow"><span class="fl"><i style="background:${color}"></i>${label}</span>
-      <div class="fbar"><div style="width:${Math.round(n/maxN*100)}%;background:${color}"></div></div>
+  const funnelRow = (label, n, prevN, color, mx = maxN) => `<div class="frow"><span class="fl"><i style="background:${color}"></i>${label}</span>
+      <div class="fbar"><div style="width:${Math.round(n/mx*100)}%;background:${color}"></div></div>
       <span class="fn">${n}</span></div>
       ${prevN?`<div class="hint" style="margin:-4px 0 6px 94px;font-size:11.5px">本步转化 <b style="color:${color}">${pctTxt(n,prevN)}</b></div>`:''}`;
+  /* 九段漏斗按负责人筛选：只在前端切数据，不重复请求 */
+  const fnStages = s.stages, fnByOwner = s.funnelByOwner || [];
+  S.renderFunnel = (val) => {
+    const box = $('#fnBody'); if(!box) return;
+    let f = s.funnel;
+    if(val){ const o = fnByOwner.find(x=>(x.owner_id==null?'null':String(x.owner_id))===String(val)); if(o) f = o.funnel; }
+    const mx = Math.max(1, ...f.map(x=>x.n));
+    box.innerHTML = fnStages.map((st,i)=>{ const n=(f.find(x=>x.stage===st)||{}).n||0; const pv=i?((f.find(x=>x.stage===fnStages[i-1])||{}).n||0):0; return funnelRow(st, n, pv, stageHex(st), mx); }).join('');
+  };
+  window.renderFunnel = S.renderFunnel;
 
   const people = (s.people||[]).slice().sort((a,b)=> (b.win-a.win) || (b.n-a.n));
   const maxDeal = Math.max(1, ...people.map(p=>p.deal||0));
@@ -603,9 +613,15 @@ async function viewStats(v){
       <span class="pv">¥${money(p.deal)}</span><span class="pc">${p.win} 单</span></div>`).join(''):emptyBox('所选区间内还没有成交金额')}</div>
 
     <div class="card"><h3>九段漏斗 <span class="hint" style="font-weight:400">累计到达该阶段及以上的人数 · 括号内是相对上一步的转化</span></h3>
-    ${s.stages.map((st,i)=>{const n=(s.funnel.find(x=>x.stage===st)||{}).n||0;
+    ${(s.funnelByOwner||[]).length?`<div style="margin-bottom:12px;max-width:340px">
+      <select id="fnOwner" onchange="renderFunnel(this.value)" style="width:100%">
+        <option value="">全部负责人（团队）</option>
+        ${s.funnelByOwner.map(o=>`<option value="${o.owner_id==null?'null':o.owner_id}">${esc(o.name)} · ${o.funnel[s.stages.length-1].n} 人</option>`).join('')}
+      </select>
+    </div>`:''}
+    <div id="fnBody">${s.stages.map((st,i)=>{const n=(s.funnel.find(x=>x.stage===st)||{}).n||0;
       const pv=i?((s.funnel.find(x=>x.stage===s.stages[i-1])||{}).n||0):0;
-      return funnelRow(st, n, pv, stageHex(st));}).join('')}</div>
+      return funnelRow(st, n, pv, stageHex(st));}).join('')}</div></div>
   </div>
 
   <div class="card"><h3>渠道转化率 <span class="hint" style="font-weight:400">哪个渠道来的人最能成单</span></h3>

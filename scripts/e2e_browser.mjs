@@ -420,6 +420,17 @@ async function main() {
     check("统计页渲染渠道分析（含费用/成本列）", (await txt("#chCard")).includes("渠道分析"));
     check("统计页整体转化为 意向/定金/成交 各占新增", (await txt("#statBody")).includes("意向率") && (await txt("#statBody")).includes("各占新增客户"));
     await shot("06-stats-conv");
+    {
+      const opt = await ev(`(()=>{const s=document.querySelector('#fnOwner'); return s && s.options.length>1 ? s.options[1].value : '';})()`);
+      check("九段漏斗有负责人下拉", !!opt, opt);
+      if (opt) {
+        const expect = await ev(`(async()=>{const r=await api('/stats?range=all'); const o=(r.funnelByOwner||[]).find(x=>String(x.owner_id)===String(${JSON.stringify(opt)})); return o ? o.funnel[0].n : -1;})()`);
+        await ev(`(()=>{const s=document.querySelector('#fnOwner'); s.value=${JSON.stringify(opt)}; renderFunnel(s.value); return true;})()`);
+        const first = await ev(`Number(document.querySelector('#fnBody .fn').innerText)`);
+        check("九段漏斗按负责人筛选后首段人数与接口一致", first === expect, `${first} vs ${expect}`);
+        await ev(`(()=>{const s=document.querySelector('#fnOwner'); s.value=''; renderFunnel(''); return true;})()`);
+      }
+    }
     await ev(`go('warn')`);
     await waitFor(`document.body.innerText.includes('我的任务') && document.body.innerText.includes('自动任务规则')`, 15000, "任务看板");
     check("待办页渲染「我的任务」看板与自动任务规则", true);

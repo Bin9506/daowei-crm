@@ -1018,6 +1018,17 @@ async function api(req, env, url) {
     const funnelRaw = STAGES.map(x => ({ stage: x, n: (R("stage").find(y => y.stage === x) || { n: 0 }).n }));
     const funnel = [];
     { let acc = 0; for (let i = STAGES.length - 1; i >= 0; i--) { acc += funnelRaw[i].n; funnel[i] = { stage: STAGES[i], n: acc }; } }
+    // 九段漏斗按负责人（恢复线上原有功能）：按负责人分组后同样做累计，前端切换数据、不重复请求
+    const funnelByOwner = (() => {
+      const groups = {};
+      for (const r of R("funnelByOwner")) { const key = r.owner_id == null ? "null" : String(r.owner_id); (groups[key] = groups[key] || {})[r.stage] = r.n; }
+      return Object.keys(groups).map(key => {
+        const raw = STAGES.map(x => ({ stage: x, n: groups[key][x] || 0 })); const acc = []; let a = 0;
+        for (let i = STAGES.length - 1; i >= 0; i--) { a += raw[i].n; acc[i] = { stage: STAGES[i], n: a }; }
+        const p = R("people").find(x => (x.owner_id == null ? "null" : String(x.owner_id)) === key);
+        return { owner_id: key === "null" ? null : Number(key), name: (p && p.name) || "未分配", funnel: acc };
+      }).sort((x, y) => y.funnel[STAGES.length - 1].n - x.funnel[STAGES.length - 1].n);
+    })();
     const pools = POOLS.map(x => ({ pool: x, n: (R("pool").find(y => y.pool === x) || { n: 0 }).n }));
     const amt = R("amount")[0] || { quote: 0, deal: 0, paid: 0, n: 0 };
     const warnDays = Number((await one(env, "SELECT v FROM settings WHERE k='pool_days_warn'"))?.v || 6);
@@ -1127,7 +1138,7 @@ async function api(req, env, url) {
       people: people.map(r => noMoney(r, ["paid", "unpaid", "deal", "dealContract", "collectRate"])), trend: R("trend"), conv,
       prev: noMoney({ deal: prevAmt.deal || 0, n: prevAmt.n || 0, win: prevAmt.win || 0 }, ["deal"]),
       yoy: noMoney({ deal: yoyAmt.deal || 0, n: yoyAmt.n || 0, win: yoyAmt.win || 0, from: yr ? yr.from : "", to: yr ? yr.to : "" }, ["deal"]),
-      stages: STAGES, channels: await loadChannels(env) });
+      stages: STAGES, funnelByOwner, channels: await loadChannels(env) });
   }
 
   /* 工作台：今日待办 + 目标 + 趋势（D1 batch：8 条 SQL 一次往返） */
