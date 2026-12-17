@@ -95,7 +95,8 @@ export async function issueRoutes(ctx) {
     const qs = url.searchParams;
     const viewAll = can(me, "issue.view_all");
     const where = ["1=1"], args = [];
-    if (!viewAll) { where.push("(i.assignee_id=? OR i.helper_id=? OR i.created_by=?)"); args.push(me.id, me.id, me.id); }
+    const team = (can(me, "data.view_team") && Array.isArray(me.team_ids)) ? me.team_ids : [];
+    if (!viewAll) { where.push(`(i.assignee_id=? OR i.helper_id=? OR i.created_by=?${team.length ? ` OR i.project_id IN (SELECT id FROM projects WHERE owner_id IN (${team.map(() => "?").join(",")}) OR customer_id IN (SELECT id FROM customers WHERE owner_id IN (${team.map(() => "?").join(",")}))` : ""})`); args.push(me.id, me.id, me.id, ...team, ...team); }
     const scope = qs.get("scope") || "";
     if (scope === "mine") { where.push("(i.assignee_id=? OR i.helper_id=? OR i.created_by=?)"); args.push(me.id, me.id, me.id); }
     const status = qs.get("status") || "";

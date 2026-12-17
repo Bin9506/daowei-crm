@@ -130,7 +130,13 @@ async function auth(req, env) {
   for (const k of keys) { const d = rolesMap[k]; if (d && d.perms) for (const p of PERM_KEYS) if (d.perms[p]) perms[p] = 1; }
   if (keys.some(k => PERM_LOCKED.includes(k))) for (const p of PERM_KEYS) perms[p] = 1;
   const rank = Math.max(0, ...keys.map(k => rankOf(rolesMap, k)));
-  return { ...u, role: primary, roles: keys, rank, perms, see_all: perms["cust.view_all"] ? 1 : 0, dele: perms["cust.del"] ? 1 : 0 };
+  // 团队范围：有「看团队数据」权限时，预计算本人 + 直属下属（员工档案里上级 = 本人）的 user_id
+  let team_ids = null;
+  if (perms["data.view_team"]) {
+    try { const rows = await all(env, "SELECT e.user_id FROM employees e JOIN employees m ON m.id=e.manager_id WHERE m.user_id=? AND e.status='active' AND e.user_id IS NOT NULL", u.id); team_ids = [...new Set([u.id, ...rows.map(r => r.user_id).filter(Boolean)])]; }
+    catch { team_ids = [u.id]; }
+  }
+  return { ...u, role: primary, roles: keys, rank, perms, team_ids, see_all: perms["cust.view_all"] ? 1 : 0, dele: perms["cust.del"] ? 1 : 0 };
 }
 
 async function audit(env, actor, entity, entityId, action, from, to, reason) {
@@ -171,10 +177,13 @@ const roleOf = (u) => {
  */
 const PERM_DEF = [
   { g: "客户数据", k: "cust.view_all", n: "看全店客户", d: "不勾＝只能看自己名下" },
+  { g: "数据范围", k: "data.view_team", n: "看团队数据", d: "本人 + 直属下属（员工档案里的上级）名下的客户、项目与售后" },
   { g: "客户数据", k: "cust.create", n: "新增客户" },
   { g: "客户数据", k: "cust.edit", n: "修改客户资料", d: "阶段、金额、备注等" },
   { g: "客户数据", k: "cust.edit_other", n: "改他人客户", d: "不勾＝只能改自己名下" },
   { g: "客户数据", k: "cust.phone", n: "改客户手机号", d: "有撞单风险，建议只给店长" },
+  { g: "客户数据", k: "cust.see_phone", n: "查看客户手机号", d: "不勾＝列表 / 详情 / 导出里手机号打码" },
+  { g: "客户数据", k: "cust.see_address", n: "查看客户详细地址", d: "不勾＝详细地址打码（小区、户型仍可见）" },
   { g: "业务操作", k: "fu.other", n: "跟进他人客户", d: "不勾＝只能给自己客户写跟进" },
   { g: "业务操作", k: "deal.quote", n: "录报价" },
   { g: "业务操作", k: "deal.pay", n: "录收款" },
@@ -213,17 +222,17 @@ const allPerms = () => Object.fromEntries(PERM_KEYS.map(k => [k, 1]));
 const DEFAULT_PERMS = {
   owner: allPerms(),
   admin: allPerms(),
-  manager: { "cust.view_all": 1, "cust.create": 1, "cust.edit": 1, "cust.edit_other": 1, "cust.phone": 1,
+  manager: { "cust.view_all": 1, "cust.create": 1, "cust.edit": 1, "cust.edit_other": 1, "cust.phone": 1, "cust.see_phone": 1, "cust.see_address": 1,
     "fu.other": 1, "deal.quote": 1, "deal.pay": 1, "deal.deliver": 1, "cust.assign": 1, "cust.pool": 1,
     "cust.claim": 1, "cust.del": 0, "stats.view": 1, "audit.view": 0, "user.manage": 0, "role.manage": 0,
     "project.view_all": 1, "project.create": 1, "project.edit": 1, "project.assign": 1, "project.advance": 1, "project.correct": 1, "project.drawing": 1, "project.cancel": 1, "project.close": 1,
     "issue.assign": 1, "issue.handle": 1, "issue.review": 1, "issue.close": 1, "issue.view_all": 1, "finance.approve": 1, "finance.write_contract": 1, "finance.write_payment": 1, "finance.assign_payment": 1 },
-  sales: { "cust.view_all": 0, "cust.create": 1, "cust.edit": 1, "cust.edit_other": 0, "cust.phone": 1,
+  sales: { "cust.view_all": 0, "cust.create": 1, "cust.edit": 1, "cust.edit_other": 0, "cust.phone": 1, "cust.see_phone": 1, "cust.see_address": 1,
     "fu.other": 0, "deal.quote": 1, "deal.pay": 1, "deal.deliver": 0, "cust.assign": 0, "cust.pool": 0,
     "cust.claim": 1, "cust.del": 0, "stats.view": 1, "audit.view": 0, "user.manage": 0, "role.manage": 0,
     "project.view_all": 0, "project.create": 1, "project.edit": 1, "project.advance": 0, "project.correct": 0, "project.drawing": 0, "project.cancel": 0,
     "issue.assign": 0, "issue.handle": 1, "issue.review": 0, "issue.close": 0 },
-  finance: { "cust.view_all": 0, "cust.create": 0, "cust.edit": 0, "cust.edit_other": 0, "cust.phone": 0,
+  finance: { "cust.view_all": 0, "cust.create": 0, "cust.edit": 0, "cust.edit_other": 0, "cust.phone": 0, "cust.see_phone": 0, "cust.see_address": 0,
     "fu.other": 0, "deal.quote": 0, "deal.pay": 1, "deal.deliver": 0, "cust.assign": 0, "cust.pool": 0,
     "cust.claim": 0, "cust.del": 0, "stats.view": 0, "audit.view": 0, "user.manage": 0, "role.manage": 0,
     "project.view_all": 0, "project.create": 0, "project.edit": 0, "project.advance": 0, "project.correct": 0, "project.drawing": 0, "project.cancel": 0, "project.close": 0,
@@ -243,7 +252,24 @@ const isAdmin = (me) => ADMINS.includes(me.role) || !!me?.perms?.["user.manage"]
 // 看全店还是只看自己
 const isSales = (me) => !me?.perms?.["cust.view_all"];
 const can = (me, k) => !!(me?.perms && me.perms[k]);
-const scope = (me) => (isSales(me) ? { sql: " AND owner_id=?", args: [me.id] } : { sql: "", args: [] });
+/* 数据范围：全店 / 团队（本人 + 直属下属）/ 仅本人。团队范围按员工档案的上级关系（employees.manager_id）在 auth() 里算好 */
+const scope = (me) => {
+  if (me?.perms?.["cust.view_all"]) return { sql: "", args: [] };
+  const team = me?.team_ids || [];
+  if (me?.perms?.["data.view_team"] && team.length) return { sql: ` AND owner_id IN (${team.map(() => "?").join(",")})`, args: [...team] };
+  return { sql: " AND owner_id=?", args: [me.id] };
+};
+/* 字段权限：没有「查看手机号 / 详细地址」权限的账号，列表、详情、导出一律打码（后端执行，不只靠前端隐藏） */
+const maskPhone = (p) => { const d = String(p || "").replace(/\D/g, ""); return d.length >= 7 ? d.slice(0, 3) + "****" + d.slice(-4) : (p ? "****" : p); };
+const maskAddr = (a) => { const s = String(a || ""); return s.length > 6 ? s.slice(0, 6) + "…" : (s ? "…" : s); };
+const maskCustomer = (me, c) => {
+  const seePhone = can(me, "cust.see_phone"), seeAddr = can(me, "cust.see_address");
+  if (seePhone && seeAddr) return c;
+  const o = { ...c };
+  if (!seePhone) { o.phone = maskPhone(c.phone); o.phone_norm = ""; if (o.wechat) o.wechat = "****"; }
+  if (!seeAddr) o.address = maskAddr(c.address);
+  return o;
+};
 // 角色排序：数字越大权限越高（用于「不能动比自己权限高的人」）
 const ROLE_RANK = { sales: 1, manager: 2, owner: 3, admin: 4 };
 const ROLE_NAME = { owner: "老板", manager: "店长", sales: "销售", admin: "系统管理员" };
@@ -271,7 +297,11 @@ async function loadRoles(env, fresh) {
   for (const r of custom) {
     if (!r || !r.key || m[r.key]) continue;
     // 兼容早期只存 see_all / dele 的角色
-    const baseP = { "cust.view_all": r.see_all ? 1 : 0, "cust.del": r.dele ? 1 : 0 };
+    // 老角色没有 see_phone / see_address 两个新权限点：除财务、人事外默认可看（保持升级前行为）
+    const pii = ["finance", "hr"].includes(r.key) ? 0 : 1;
+    const baseP = { "cust.view_all": r.see_all ? 1 : 0, "cust.del": r.dele ? 1 : 0,
+      "cust.see_phone": (r.perms && r.perms["cust.see_phone"] !== undefined) ? undefined : pii,
+      "cust.see_address": (r.perms && r.perms["cust.see_address"] !== undefined) ? undefined : pii };
     m[r.key] = { key: r.key, name: r.name || r.key, builtin: 0, perms: normPerms(r.perms, baseP), template: r.template || null, workflow_role: r.workflow_role || null };
   }
   // 内置角色的权限可以被改（存 overrides），但老板/管理员永远全权限
@@ -333,7 +363,8 @@ async function recalc(env, cid) {
 async function loadCustomer(env, me, id) {
   const c = await one(env, "SELECT * FROM customers WHERE id=? AND deleted_at IS NULL", id);
   if (!c) return null;
-  if (isSales(me) && c.owner_id !== me.id) return null;
+  const team = (me?.perms?.["data.view_team"] && Array.isArray(me?.team_ids)) ? me.team_ids : [];
+  if (isSales(me) && c.owner_id !== me.id && !team.includes(c.owner_id)) return null;
   const owner = c.owner_id ? await one(env, "SELECT id,name FROM users WHERE id=?", c.owner_id) : null;
   const [quotes, payments, followups, deliveries, logs, projects, stageLogs] = await Promise.all([
     all(env, "SELECT * FROM quotes WHERE customer_id=? ORDER BY seq,id", id),
@@ -591,7 +622,7 @@ async function api(req, env, url) {
       }
     }
     const sum = rows.reduce((a, r) => ({ quote: a.quote + r.quote_amount, deal: a.deal + r.deal_amount, paid: a.paid + r.paid_amount }), { quote: 0, deal: 0, paid: 0 });
-    return json({ rows, total: rows.length, sum });
+    return json({ rows: rows.map(r => maskCustomer(me, r)), total: rows.length, sum });
   }
 
   /* 新建客户 */
@@ -681,7 +712,7 @@ async function api(req, env, url) {
   if (mm && m === "GET") {
     const c = await loadCustomer(env, me, Number(mm[1]));
     if (!c) return bad("客户不存在或无权查看", 404);
-    return json({ customer: c });
+    return json({ customer: maskCustomer(me, c) });
   }
 
   /* 改客户（阶段/池/负责人/备注/金额） */
@@ -1503,7 +1534,7 @@ async function api(req, env, url) {
     let rows = [], cols = [], label = t;
     if (t === "customers") {
       label = "客户清单";
-      rows = await all(env, `SELECT c.*, u.name owner_name FROM customers c LEFT JOIN users u ON u.id=c.owner_id WHERE 1=1${sc.sql} AND c.deleted_at IS NULL ORDER BY c.id`, ...sc.args);
+      rows = (await all(env, `SELECT c.*, u.name owner_name FROM customers c LEFT JOIN users u ON u.id=c.owner_id WHERE 1=1${sc.sql} AND c.deleted_at IS NULL ORDER BY c.id`, ...sc.args)).map(r => maskCustomer(me, r));
       cols = [["编号", "code"], ["客户", "name"], ["手机", "phone"], ["微信", "wechat"], ["小区", "community"], ["户型", "house_type"],
         ["面积", "area"], ["风格", "style"], ["阶段", "stage"], ["池子", "pool"], ["渠道", "channel"], ["负责人", "owner_name"],
         ["报价合计", r => r.quote_amount || 0], ["成交额", r => r.deal_amount || 0], ["已收款", r => r.paid_amount || 0],
