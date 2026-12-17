@@ -54,4 +54,7 @@ jobs:
       - run: node scripts/smoke_aftersales.mjs
       - run: node scripts/smoke_regress.mjs
       - run: node scripts/smoke_stats.mjs
+      - run: node scripts/smoke_perms2.mjs
+      - run: node scripts/smoke_contracts.mjs
+      - run: node scripts/smoke_design.mjs
       - run: node scripts/verify_perms.mjs

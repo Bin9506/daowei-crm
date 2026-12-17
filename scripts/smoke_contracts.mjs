@@ -1,6 +1,5 @@
 // 合同模块接口冒烟测试：临时目录 seed → 起 server.js → 等 /api/health → 登录 → 逐项调用接口。
-// 说明：src/index.js 的路由接入由主开发完成，本脚本用 node --import 预载一个只接管 /api/contracts 的 shim，
-//       其余请求原样交给 worker.fetch，从而在不改 index.js 的前提下验证真实登录、权限与数据库链路。
+// 说明：合同路由已接入 src/index.js，脚本直接走真实服务；端口 18797。
 // 用法：node scripts/smoke_contracts.mjs   （端口 18797）
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -8,7 +7,7 @@ import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PORT = 18797;
@@ -44,47 +43,10 @@ if (!pw("laoban")) { console.error("初始账号.txt 缺少 laoban"); process.ex
   db.close();
 }
 
-// 3. 预载 shim：只接管 /api/contracts*，其余请求原样走 worker.fetch（模拟 index.js 接入 contractRoutes）
-const shim = path.join(tmp, "contracts-shim.mjs");
-const workerUrl = JSON.stringify(pathToFileURL(path.join(ROOT, "src", "index.js")).href);
-const contractsUrl = JSON.stringify(pathToFileURL(path.join(ROOT, "src", "contracts.js")).href);
-fs.writeFileSync(shim, [
-  "import worker from " + workerUrl + ";",
-  "import { contractRoutes } from " + contractsUrl + ";",
-  "const orig = worker.fetch.bind(worker);",
-  'const json = (o, status = 200, headers = {}) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json; charset=utf-8", ...headers } });',
-  "const bad = (msg, status = 400, extra = {}) => json({ error: msg, ...extra }, status);",
-  'const nowCN = () => new Date(Date.now() + 8 * 3600e3).toISOString().replace("Z", "+08:00").slice(0, 19) + "+08:00";',
-  "const all = async (env, sql, ...a) => (await env.DB.prepare(sql).bind(...a).all()).results || [];",
-  "const one = async (env, sql, ...a) => env.DB.prepare(sql).bind(...a).first();",
-  "const run = async (env, sql, ...a) => env.DB.prepare(sql).bind(...a).run();",
-  "worker.fetch = async (req, env, ctx) => {",
-  "  const url = new URL(req.url);",
-  '  if (!url.pathname.startsWith("/api/contracts")) return orig(req, env, ctx);',
-  '  const cookie = req.headers.get("cookie") || "";',
-  "  let me = null;",
-  '  try { const r = await orig(new Request("http://127.0.0.1/api/me", { headers: { cookie } }), env, ctx); if (r.ok) me = (await r.json()).user || null; } catch {}',
-  '  if (!me) return bad("请先登录", 401);',
-  "  const c = { req, env, url, p: url.pathname.slice(4), m: req.method, me,",
-  "    body: async () => { try { return await req.json(); } catch { return {}; } },",
-  "    can: (u, k) => !!(u && u.perms && u.perms[k]), bad, json,",
-  "    audit: async (e, actor, entity, entityId, action, from, to, reason) => {",
-  '      await e.DB.prepare("INSERT INTO audit(at,actor_id,actor_name,entity,entity_id,action,from_val,to_val,reason) VALUES(?,?,?,?,?,?,?,?,?)")',
-  '        .bind(nowCN(), (actor && actor.id) || null, (actor && actor.name) || "系统", entity, entityId, action, from == null ? "" : String(from), to == null ? "" : String(to), reason || "").run();',
-  "    },",
-  "    nowCN,",
-  "    all: (sql, ...a) => all(env, sql, ...a),",
-  "    one: (sql, ...a) => one(env, sql, ...a),",
-  "    run: (sql, ...a) => run(env, sql, ...a) };",
-  "  try { return (await contractRoutes(c)) || orig(req, env, ctx); }",
-  '  catch (e) { return bad("服务器错误: " + (e.message || e), 500); }',
-  "};",
-].join("\n"));
-
-// 4. 启动服务（--import 预载 shim），等 /api/health
+// 3. 启动服务，等 /api/health
 const srv = spawn(process.execPath, ["server.js"], {
   cwd: ROOT,
-  env: { ...process.env, DATA_DIR: tmp, BACKUP_DIR: path.join(tmp, "bk"), PORT: String(PORT), INIT_MODE: "seed", NODE_OPTIONS: "--import=" + pathToFileURL(shim).href },
+  env: { ...process.env, DATA_DIR: tmp, BACKUP_DIR: path.join(tmp, "bk"), PORT: String(PORT), INIT_MODE: "seed" },
   stdio: ["ignore", "pipe", "pipe"],
 });
 srv.stdout.on("data", () => {}); srv.stderr.on("data", (d) => process.stderr.write(d));

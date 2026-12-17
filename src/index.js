@@ -47,6 +47,8 @@ import { messageRoutes } from "./messaging.js";
 import { hrRoutes } from "./hr.js";
 import { transferRoutes } from "./transfers.js";
 import { financeRoutes } from "./finance.js";
+import { contractRoutes } from "./contracts.js";
+import { designRoutes } from "./design.js";
 const nowCN = () => new Date(Date.now() + 8 * 3600e3).toISOString().replace("Z", "+08:00").slice(0, 19) + "+08:00";
 const dayCN = (d = 0) => new Date(Date.now() + 8 * 3600e3 - d * 86400e3).toISOString().slice(0, 10);
 const json = (o, status = 200, headers = {}) => {
@@ -542,6 +544,11 @@ async function api(req, env, url) {
   if (trf) return trf;
   const fin = await financeRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, loadRoles, all: (sql, ...a) => all(env, sql, ...a), one: (sql, ...a) => one(env, sql, ...a), run: (sql, ...a) => run(env, sql, ...a) });
   if (fin) return fin;
+  // 合同管理 / 设计中心（量房、设计任务、方案版本）：ctx 与财务模块同形
+  const ctr = await contractRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, all: (sql, ...a) => all(env, sql, ...a), one: (sql, ...a) => one(env, sql, ...a), run: (sql, ...a) => run(env, sql, ...a) });
+  if (ctr) return ctr;
+  const dsn = await designRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, all: (sql, ...a) => all(env, sql, ...a), one: (sql, ...a) => one(env, sql, ...a), run: (sql, ...a) => run(env, sql, ...a) });
+  if (dsn) return dsn;
 
   if (p === "/logout" && m === "POST") {
     await run(env, "DELETE FROM sessions WHERE token=?", cookie(req, "sid"));
