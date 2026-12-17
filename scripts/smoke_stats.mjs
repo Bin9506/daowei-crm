@@ -117,6 +117,15 @@ check("员工业绩行带 deleted 标记", (s.people || []).length > 0 && (s.peo
   check("渠道行带按合同成交字段", (j5?.chans || []).every(c => typeof c.dealContract === "number"), JSON.stringify((j5?.chans || []).slice(0, 2).map(c => [c.ch, c.dealContract])));
 }
 
+// ⑨ 回款口径：按收款实际日期（区间内收款合计 = payments 按 pay_date 聚合）
+{
+  const [s6, j6] = await call("GET", "/api/stats?range=all");
+  const truth = q("SELECT COALESCE(SUM(amount),0) v FROM payments")[0].v;
+  check("区间回款 = 收款流水合计（按收款日期）", s6 === 200 && Math.abs((j6?.cash?.paid_in_range || 0) - truth) < 0.01, `接口 ${j6?.cash?.paid_in_range} / 明细 ${truth}`);
+  const [s7, j7] = await call("GET", "/api/stats?from=2099-01-01&to=2099-12-31");
+  check("未来区间回款为 0", s7 === 200 && (j7?.cash?.paid_in_range || 0) === 0, `${s7}`);
+}
+
 db.close();
 srv.kill("SIGKILL"); await new Promise((r) => setTimeout(r, 800));
 console.log(fails ? `\n失败 ${fails} 项` : `\n全部通过 ${passes} 项`);

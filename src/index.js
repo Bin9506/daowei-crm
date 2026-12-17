@@ -472,17 +472,20 @@ async function runPools(env, actor) {
 }
 
 /* ---------------- 备份 ---------------- */
-const BACKUP_TABLES = ["users", "customers", "quotes", "payments", "followups", "deliveries", "settings", "audit", "photos", "projects", "project_nodes", "attachments", "issues", "issue_logs"];
+// 业务表全部进快照（不含 sessions / backups）；老库没有的表在 makeBackup 里自动跳过
+const BACKUP_TABLES = ["users", "employees", "user_roles", "customers", "customer_stage_logs", "quotes", "payments", "followups", "deliveries", "settings", "audit", "photos", "projects", "project_nodes", "attachments", "project_handovers", "acceptances", "contracts", "measure_visits", "design_tasks", "design_versions", "issues", "issue_logs", "transfer_requests", "refund_requests", "messages", "events"];
 async function makeBackup(env, kind) {
   const dump = { app: "keflow", at: nowCN(), kind, tables: {} };
   for (const t of BACKUP_TABLES) {
     // 照片体积大，只备份键名与归属，不把 base64 塞进快照
-    if (t === "photos") dump.tables[t] = await all(env, "SELECT key,cid,mime,size,by_id,created_at FROM photos");
-    else if (t === "audit") dump.tables[t] = await all(env, "SELECT * FROM audit ORDER BY id DESC LIMIT 20000");
-    else dump.tables[t] = await all(env, "SELECT * FROM " + t);
+    try {
+      if (t === "photos") dump.tables[t] = await all(env, "SELECT key,cid,mime,size,by_id,created_at FROM photos");
+      else if (t === "audit") dump.tables[t] = await all(env, "SELECT * FROM audit ORDER BY id DESC LIMIT 20000");
+      else dump.tables[t] = await all(env, "SELECT * FROM " + t);
+    } catch (e) { /* 老库没有这张表：跳过 */ }
   }
   const text = JSON.stringify(dump);
-  const at = nowCN();
+  let at = nowCN();
   // gzip 后再 base64 落库：D1 单行有体积上限，压缩后通常只有原来的 1/6
   let enc = "gzip", payload = "";
   try {
@@ -490,8 +493,11 @@ async function makeBackup(env, kind) {
     const buf = await new Response(new Blob([text]).stream().pipeThrough(cs)).arrayBuffer();
     payload = bufToB64(buf);
   } catch (e) { enc = "raw"; payload = text; }
-  await run(env, "INSERT INTO backups(at,kind,bytes,json,enc,raw) VALUES(?,?,?,?,?,?)",
-    at, kind, payload.length, payload, enc, text.length);
+  // at 精确到秒：同一秒内连续两次备份（如恢复前自动留档）会撞唯一键，等一秒再写
+  for (let attempt = 0; ; attempt++) {
+    try { await run(env, "INSERT INTO backups(at,kind,bytes,json,enc,raw) VALUES(?,?,?,?,?,?)", at, kind, payload.length, payload, enc, text.length); break; }
+    catch (e) { if (attempt >= 2 || !/UNIQUE|constraint/i.test(e.message || "")) throw e; await new Promise(r => setTimeout(r, 1100)); at = nowCN(); }
+  }
   // 只留最近 14 份（定时 9 份 + 手动若干）
   await run(env, "DELETE FROM backups WHERE at NOT IN (SELECT at FROM backups ORDER BY at DESC LIMIT 14)");
   return { at, bytes: payload.length, raw: text.length, enc };
@@ -1036,6 +1042,11 @@ async function api(req, env, url) {
     for (const r of chans) r.dealContract = chanContractMap[r.ch]?.deal || 0;   // 渠道成交（按合同签订日期）
     const design = { by_status: taskByStatus, overdue: taskOverdue[0]?.n || 0, avg_days: taskAvgDays[0]?.d == null ? null : Math.round(taskAvgDays[0].d * 10) / 10, visits_done: visitsDone[0]?.n || 0 };
     const delivery = { install_month: installMonth, by_stage: projByStage, overdue: projOverdue[0]?.n || 0, accept_month: acceptMonth };
+    // 回款口径（规划 15.1）：回款按实际收款日期、退款按实际退款（执行）日期，不再跟着客户录入时间走
+    const rPay = rng("pay_date"), rRef = rng("executed_at");
+    const paidInRange = (await one(env, `SELECT COALESCE(SUM(amount),0) v FROM payments WHERE 1=1${rPay.w}`, ...rPay.a).catch(() => ({ v: 0 })))?.v || 0;
+    const refundInRange = (await one(env, `SELECT COALESCE(SUM(amount),0) v FROM refund_requests WHERE status='executed'${rRef.w}`, ...rRef.a).catch(() => ({ v: 0 })))?.v || 0;
+    const cash = { paid_in_range: Math.round(paidInRange * 100) / 100, refund_in_range: Math.round(refundInRange * 100) / 100, net: Math.round((paidInRange - refundInRange) * 100) / 100 };
     const issOpen = (issByStatus || []).filter(r => r.status !== "closed").reduce((a, r) => a + (r.n || 0), 0);
     const issues = { by_status: issByStatus, open: issOpen, by_type: issByType, avg_days: issAvgDays[0]?.d == null ? null : Math.round(issAvgDays[0].d * 10) / 10 };
     const moneyByOwner = {};
@@ -1070,7 +1081,7 @@ async function api(req, env, url) {
       winRate: pct(totWin, totN), winRateValid: pct(totWin, totN - (pools.find(x => x.pool === "无效") || { n: 0 }).n) };
     return json({ range: { from, to, label: range ? range.label : (from || to ? "自定义" : "全部") }, funnel, pools, amt,
       contracts: { deal: contractDeal?.deal || 0, n: contractDeal?.n || 0, by_month: contractMonth || [] },
-      design, delivery, issues,
+      design, delivery, issues, cash,
       byOwner: R("byOwner"), cohort: R("cohort"), warn: warn || {}, chans, people, trend: R("trend"), conv,
       prev: { deal: prevAmt.deal || 0, n: prevAmt.n || 0, win: prevAmt.win || 0 },
       yoy: { deal: yoyAmt.deal || 0, n: yoyAmt.n || 0, win: yoyAmt.win || 0, from: yr ? yr.from : "", to: yr ? yr.to : "" },
@@ -1678,6 +1689,42 @@ async function api(req, env, url) {
     if (!isSysAdmin(me)) return bad("只有系统管理员能操作备份", 403);
     const r = await makeBackup(env, "manual");
     return json({ ok: true, ...r });
+  }
+  if (p === "/backups/restore" && m === "POST") {
+    // 数据恢复（规划 18 / 25）：仅系统管理员；用库内快照整体覆盖业务表（photos 只备份元数据，恢复时跳过，避免把图片字节清掉）
+    if (!isSysAdmin(me)) return bad("只有系统管理员能恢复数据", 403);
+    const b = await body().catch(() => ({}));
+    if (String(b.confirm || "") !== "RESTORE") return bad("请传 confirm=\"RESTORE\" 确认覆盖当前数据", 400);
+    const at = String(b.at || "");
+    const row = at ? await one(env, "SELECT * FROM backups WHERE at=?", at) : await one(env, "SELECT * FROM backups ORDER BY at DESC LIMIT 1");
+    if (!row) return bad("找不到这份备份", 404);
+    let dump = row.json;
+    if (row.enc === "gzip") {
+      const ds = new DecompressionStream("gzip");
+      dump = await new Response(new Blob([b64ToBuf(row.json)]).stream().pipeThrough(ds)).text();
+    }
+    let data; try { data = JSON.parse(dump); } catch { return bad("备份内容无法解析", 500); }
+    if (!data || data.app !== "keflow" || !data.tables) return bad("不是 keflow 的备份文件", 400);
+    await makeBackup(env, "auto");                       // 恢复前先留一份当前状态，便于反悔
+    const report = {};
+    for (const [t, rows] of Object.entries(data.tables)) {
+      if (t === "photos" || t === "sessions" || t === "backups") continue;
+      if (!await env.DB.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").bind(t).first()) { report[t] = "skipped(no table)"; continue; }
+      if (!Array.isArray(rows)) { report[t] = "skipped(bad)"; continue; }
+      const cols = (await env.DB.prepare(`PRAGMA table_info(${t})`).all()).results || [];
+      const names = new Set(cols.map(c => c.name));
+      const keys = rows.length ? Object.keys(rows[0]).filter(k => names.has(k)) : [];
+      const stmts = [env.DB.prepare(`DELETE FROM ${t}`)];
+      for (const r of rows.slice(0, 20000)) {
+        if (!keys.length) break;
+        stmts.push(env.DB.prepare(`INSERT INTO ${t} (${keys.join(",")}) VALUES (${keys.map(() => "?").join(",")})`).bind(...keys.map(k => r[k] ?? null)));
+        if (stmts.length >= 400) { await env.DB.batch(stmts.splice(0, stmts.length)); }   // 分批，避免单批过大
+      }
+      if (stmts.length) await env.DB.batch(stmts);
+      report[t] = rows.length;
+    }
+    await audit(env, me, "system", 0, "restore", row.at, nowCN(), "从库内快照恢复 " + Object.keys(report).length + " 张表");
+    return json({ ok: true, restored_at: row.at, tables: report });
   }
   if (p === "/backups/latest" && m === "GET") {
     if (!isSysAdmin(me)) return bad("只有系统管理员能操作备份", 403);

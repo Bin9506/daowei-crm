@@ -113,15 +113,17 @@ export async function financeRoutes(ctx) {
     const to = String(url.searchParams.get("to") || "").trim().slice(0, 10);
     if (from && !dateOk(from)) return bad("起始日期格式应为 YYYY-MM-DD");
     if (to && !dateOk(to)) return bad("截止日期格式应为 YYYY-MM-DD");
-    const join = ["pay.customer_id=c.id"], args = [];
-    if (from) { join.push("pay.pay_date>=?"); args.push(from); }
-    if (to) { join.push("pay.pay_date<=?"); args.push(to); }
+    // 口径：收款流水合计（全部历史）vs 客户表累计已收，二者应始终相等；日期区间只用来圈定「区间内有收款的客户」
+    const where = ["c.deleted_at IS NULL"], args = [];
+    if (from || to) {
+      where.push("c.id IN (SELECT customer_id FROM payments WHERE 1=1" + (from ? " AND pay_date>=?" : "") + (to ? " AND pay_date<=?" : "") + ")");
+      if (from) args.push(from); if (to) args.push(to);
+    }
     const raw = (await q(`SELECT c.id customer_id,c.name customer_name,c.code customer_code,
-        COALESCE(SUM(pay.amount),0) pay_sum,COALESCE(c.paid_amount,0) paid_amount
-      FROM customers c LEFT JOIN payments pay ON ${join.join(" AND ")}
-      GROUP BY c.id
-      HAVING ABS(COALESCE(SUM(pay.amount),0)-COALESCE(c.paid_amount,0))>0.005
-      ORDER BY ABS(COALESCE(SUM(pay.amount),0)-COALESCE(c.paid_amount,0)) DESC,c.id DESC
+        (SELECT COALESCE(SUM(amount),0) FROM payments WHERE customer_id=c.id) pay_sum,COALESCE(c.paid_amount,0) paid_amount
+      FROM customers c
+      WHERE ${where.join(" AND ")} AND ABS((SELECT COALESCE(SUM(amount),0) FROM payments WHERE customer_id=c.id)-COALESCE(c.paid_amount,0))>0.005
+      ORDER BY ABS((SELECT COALESCE(SUM(amount),0) FROM payments WHERE customer_id=c.id)-COALESCE(c.paid_amount,0)) DESC,c.id DESC
       LIMIT 1000`, ...args).all()).results || [];
     const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
     const rows = raw.map(r => ({ customer_id: r.customer_id, customer_name: r.customer_name, customer_code: r.customer_code,

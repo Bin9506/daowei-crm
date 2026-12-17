@@ -1,5 +1,22 @@
 # 测试报告
 
+## 第八阶段：备份恢复演练与性能基线（2026-12-17）
+
+- 备份恢复演练 `node scripts/drill_backup_restore.mjs`：13 项通过——手动备份、备份后新增客户、无 confirm 被拒、老板无权恢复、管理员恢复成功、客户数回到备份时、恢复前自动留档、会话保留。
+- 性能基线 `node scripts/perf_baseline.mjs`（本机 Node 直连，seed 15 客户，中位数）：
+
+| 请求 | 中位耗时 ms |
+|---|---|
+| GET /api/me?dash=1 | 4.6 |
+| GET /api/dashboard | 3.4 |
+| GET /api/customers | 2.1 |
+| GET /api/stats?range=all | 3.3 |
+| GET /api/projects?scope=mine | 1.7 |
+| GET / (HTML) | 2.9 |
+| GET /app.js | 3.0 |
+
+均在规划 2 秒目标内；线上经 Cloudflare 的静态资源约 0.6–0.95s（网络为主）。登录后页面端到端耗时需在真实账号下用浏览器测，放到正式验收。
+
 ## 第二阶段第一轮（2026-12-17，分支 feat/v2-ui）
 
 环境：隔离测试库，Chrome 158 headless（CDP），7 个视口。
