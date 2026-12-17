@@ -53,6 +53,7 @@ const iid = j?.id;
 check("提报主责交付+协同后端", s === 200 && iid, `${s} ${j?.error || ""}`);
 [s, j] = await call("GET", `/api/issues/${iid}`);
 check("问题详情带主责/协同姓名", j.issue.assignee_name === "交付员" && j.issue.helper_name === "后端员", `${j?.issue?.assignee_name}/${j?.issue?.helper_name}`);
+check("问题详情带主责岗位", j.issue.assignee_position === "butler", `${j?.issue?.assignee_position}`);
 
 // 后端工作台有「我协同的售后」
 check("后端登录", await loginAs("as_hw", T.hw));
@@ -62,6 +63,7 @@ check("后端工作台出现协同售后", s === 200 && (j.helperIssues || []).s
 check("后端无 issue.view_all 看统计 403", s === 403, `${s}`);
 [s, j] = await call("GET", "/api/issues/list?scope=all");
 check("后端列表只返回自己相关", s === 200 && (j.rows || []).every(x => x.assignee_id === 61 || x.helper_id === 61 || x.created_by === 61), `${(j.rows || []).length}`);
+check("售后列表带主责岗位", (j.rows || []).some(x => x.assignee_position === "butler"), JSON.stringify((j.rows || []).map(x => x.assignee_position)));
 
 // 交付登录：全店售后 + 统计
 check("交付登录", await loginAs("as_butler", T.butler));

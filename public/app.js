@@ -28,7 +28,7 @@ function buildNav(){
   }
   const fab = $('#fab'); if(fab) fab.style.display = hasPerm('cust.create') ? '' : 'none';
 }
-function go(t){ S.tab=t; buildNav(); render(); window.scrollTo(0,0); }
+function go(t){ const ok=[...navTabs().map(x=>x[0]),'board']; if(!ok.includes(t)) t='home'; S.tab=t; buildNav(); render(); window.scrollTo(0,0); }
 
 async function viewHome(v){
   let d = S.dash;
@@ -42,9 +42,10 @@ async function viewHome(v){
   const today = d.today || '';
   const week = ['日','一','二','三','四','五','六'][new Date().getDay()];
   const mine = d.mine || 0, goal = d.goal || 0;
-  const isBoss = ['owner','admin'].includes(S.me.role) || hasPerm('cust.view_all');
+  // 数据范围由权限决定（能否看全店）；工作台模板由角色/模板决定（HOME_RECIPE），两者不再混用
+  const seeAll = hasPerm('cust.view_all');
   // 看全店的角色才显示客户大图表；岗位员工（销售/方案/深化/后端/交付等）只看自己的待办
-  const showCharts = isBoss && S.cache.chartsOpen === true;
+  const showCharts = seeAll && S.cache.chartsOpen === true;
 
   const od = d.overdue || [], td = d.todoDue || [];
   const STG = S.stages || [];
@@ -162,10 +163,10 @@ async function viewHome(v){
   </div>
 
   <div class="card hm-ov">
-    <h3>客户概况 <span class="hint" style="font-weight:400">当前阶段状态 · ${isBoss?'全店':'我的客户'}（不限时间）</span></h3>
+    <h3>客户概况 <span class="hint" style="font-weight:400">当前阶段状态 · ${seeAll?'全店':'我的客户'}（不限时间）</span></h3>
     <div class="hm-ovg">
       <div class="donut hm-goal">${ring(goalPct, goal?'#2f6bff':'#c9cdd4', goalPct+'%', '目标达成')}
-        <div class="ds">${goal ? `已成交 <em>¥${money(myDeal)}</em><br>目标 ¥${money(goal)}${goalPct>=100?' · 已达成 🎉':''}` : '还没设目标，去 管理 → 系统设置 填'}</div></div>
+        <div class="ds">${goal ? `已成交 <em>¥${money(myDeal)}</em><br>目标 ¥${money(goal)}${goalPct>=100?' · 已达成 🎉':''}` : ((hasPerm('role.manage')||hasPerm('user.manage')) ? '还没设目标，去 管理 → 系统设置 填' : '还没设目标')}</div></div>
       <div class="donuts hm-3">
         ${donut(pc(cash.paid||0, cash.deal||0), '#0c9d3f', '收款进度', `已收 <em>¥${money(cash.paid||0)}</em><br>合同 ¥${money(cash.deal||0)}`)}
         ${donut(pc(wonC, totalC), '#7a2fd6', '成交转化率', `成交 <em>${wonC}</em> / 全部 ${totalC} 户`)}
@@ -197,7 +198,7 @@ async function viewHome(v){
         <span>还差 <em>¥${money(c.deal_amount-c.paid_amount)}</em></span></div>`, GO_LIST_FOLLOW)}</div>
   </div>
 
-  ${isBoss ? `<div style="margin-top:12px;display:flex;justify-content:flex-end"><button class="sm ghost" onclick="S.cache.chartsOpen=S.cache.chartsOpen!==true;viewHome(\$('#view'))">${S.cache.chartsOpen?'收起数据图表':'展开数据图表'}</button></div>` : ''}
+  ${seeAll ? `<div style="margin-top:12px;display:flex;justify-content:flex-end"><button class="sm ghost" onclick="S.cache.chartsOpen=S.cache.chartsOpen!==true;viewHome(\$('#view'))">${S.cache.chartsOpen?'收起数据图表':'展开数据图表'}</button></div>` : ''}
   ${showCharts ? `<div class="two" style="margin-top:12px">
     <div class="card"><h3>客户阶段分布 <span class="hint" style="font-weight:400">共 ${totalC} 户 · 从新增到结案</span></h3>
       <div class="sbar">${sbar}</div>
@@ -215,7 +216,7 @@ async function viewHome(v){
   const showCust = ['cust.view_all','cust.create','cust.edit','fu.other','cust.assign','cust.pool','cust.phone','cust.claim'].some(k=>hasPerm(k));
   if(!showCust){ v.querySelectorAll('.kpis,.hm-ov,.todo-grid').forEach(e=>e.remove()); }
   // 老板首页：订单实时动态（有本店视图权限者可见），12 秒轮询增量
-  if(isBoss){
+  if(seeAll){
     const feedWrap=document.createElement('div'); feedWrap.innerHTML=renderFeedCard();
     const kp=v.querySelector('.kpis'); if(kp&&kp.nextSibling) v.insertBefore(feedWrap,kp.nextSibling); else v.appendChild(feedWrap);
     FEED_SINCE=0; startFeed();
@@ -412,6 +413,7 @@ async function viewStats(v){
 
   const people = (s.people||[]).slice().sort((a,b)=> (b.win-a.win) || (b.n-a.n));
   const maxDeal = Math.max(1, ...people.map(p=>p.deal||0));
+  const hasDeal = people.some(p => (p.deal||0) > 0);   // 全部成交金额为零时不渲染排名（避免出现 ¥0 的虚假排行）
 
   $('#statBody').innerHTML = `
   <div class="rangebar" style="margin:0 0 12px">统计区间：<b>${esc(s.range.label)}</b>${s.range.from?` <span class="hint">${s.range.from} ~ ${s.range.to}</span>`:' <span class="hint">不限时间</span>'}
@@ -438,7 +440,7 @@ async function viewStats(v){
   </div>
 
   <div class="card"><h3>关键四步 <span class="hint" style="font-weight:400">每步之间掉了多少人</span></h3>
-    <div class="steps">
+    <div class="stats-steps">
       ${[['录入', c.n, '#2f6bff'], ['跟进', c.touch, '#2f6bff'], ['报价', c.quote, '#7a2fd6'], ['成交', c.win, '#0c9d3f']].map(([t,n,col],i,arr)=>
         `<div class="st"><div class="dot" style="background:${col}">${n}</div><div class="nlab">${t}${i?`<b>${pctTxt(n, arr[i-1][1])}</b>`:'<b>&nbsp;</b>'}</div></div>`).join('')}
     </div>
@@ -446,7 +448,7 @@ async function viewStats(v){
 
   <div class="card"><h3>每个负责人的转换率 <span class="hint" style="font-weight:400">录入 → 到报价 → 到定金 → 成交（含转化率与收款）</span></h3>
   ${people.length?`<table class="mob"><thead><tr><th>负责人</th><th>录入</th><th>到报价</th><th>到定金</th><th>成交</th><th>成交率</th><th>净成交率</th><th>成交额</th><th>已收</th><th>收款进度</th><th>无效</th><th>进场</th></tr></thead><tbody>
-    ${people.map(p=>`<tr style="--sc:#0c9d3f"><td class="t" data-l="负责人"><b>${esc(p.name||'未分配')}</b><span class="sub hm">成交率 ${p.winRate}%</span></td>
+    ${people.map(p=>`<tr style="--sc:#0c9d3f"><td class="t" data-l="负责人"><b>${esc(p.name||'未分配')}${p.deleted?' <span class="hint" style="color:var(--mut)">已离职</span>':''}</b><span class="sub hm">成交率 ${p.winRate}%</span></td>
       <td data-l="录入">${p.n}</td>
       <td data-l="到报价">${p.quote} <span class="hint">${p.quoteRate}%</span></td>
       <td data-l="到定金">${p.dep} <span class="hint">${p.depRate}%</span></td>
@@ -464,9 +466,9 @@ async function viewStats(v){
 
   <div class="two">
     <div class="card"><h3>成交额排行 <span class="hint" style="font-weight:400">谁撑起了这个月的业绩</span></h3>
-    ${people.length?people.map((p,i)=>`<div class="prank"><span class="rk">${i+1}</span><span class="nm">${esc(p.name||'未分配')}</span>
+    ${hasDeal?people.map((p,i)=>`<div class="prank"><span class="rk">${i+1}</span><span class="nm">${esc(p.name||'未分配')}</span>
       <div class="pb"><div style="width:${Math.max(2,Math.round((p.deal||0)/maxDeal*100))}%;background:${i===0?'#0c9d3f':'#2f6bff'}"></div></div>
-      <span class="pv">¥${money(p.deal)}</span><span class="pc">${p.win} 单</span></div>`).join(''):emptyBox('没有数据')}</div>
+      <span class="pv">¥${money(p.deal)}</span><span class="pc">${p.win} 单</span></div>`).join(''):emptyBox('所选区间内还没有成交金额')}</div>
 
     <div class="card"><h3>九段漏斗 <span class="hint" style="font-weight:400">累计到达该阶段及以上的人数 · 括号内是相对上一步的转化</span></h3>
     ${s.stages.map((st,i)=>{const n=(s.funnel.find(x=>x.stage===st)||{}).n||0;
@@ -2293,11 +2295,12 @@ function openMoreNav(){
   const tabs = navTabs();
   const rest = tabs.length > 4 ? tabs.slice(4) : [];
   openModal(`<div class="mhead"><h3>更多</h3><button class="ghost" style="flex:0 0 auto;width:36px;height:36px;padding:0;border-radius:9px;color:var(--mut);font-size:16px;line-height:1" onclick="closeModal()">✕</button></div>
-    <div style="display:flex;flex-direction:column;gap:8px">${rest.map(([k,n])=>`<button class="sm" style="text-align:left" onclick="closeModal();go('${k}')">${esc(n)}</button>`).join('')}</div>`);
+    <div style="display:flex;flex-direction:column;gap:8px">${rest.map(([k,n])=>`<button class="sm" style="text-align:left" onclick="closeModal();go('${k}')">${esc(n)}</button>`).join('')}<button class="sm ghost" style="text-align:left;color:var(--bad)" onclick="closeModal();doLogout()">退出登录</button></div>`);
 }
 
 /* ================= 全部动态 ================= */
 let EV_ALL = { rows: [], oldest: 0, hasMore: true };
+function resetAppCaches(){ EV_ALL = { rows: [], oldest: 0, hasMore: true }; }
 async function openEventsAll(){
   openModal(`<div class="mhead"><h3>订单实时动态 <span class="hint" style="font-weight:400">按时间倒序 · 可见范围随权限</span></h3>
     <button class="ghost" style="flex:0 0 auto;width:36px;height:36px;padding:0;border-radius:9px;color:var(--mut);font-size:16px;line-height:1" onclick="closeModal()">✕</button></div>
@@ -2364,7 +2367,7 @@ async function viewIssues(v){
         <td data-l="问题">${esc(r.descr||'')}</td>
         <td data-l="类型"><span class="tag acc">${esc(r.type)}</span></td>
         <td data-l="状态"><span class="tag ${isStCls(r.status)}">${IS_STATUS[r.status]||esc(r.status)}</span></td>
-        <td data-l="主责">${esc(r.assignee_name||'未派单')}</td>
+        <td data-l="主责">${esc(r.assignee_name||'未派单')}${r.assignee_position?` <span class="hint">${esc(r.assignee_position)}</span>`:''}</td>
         <td data-l="协同">${esc(r.helper_name||'—')}</td>
         <td data-l="截止">${r.due_at?`<span class="tag ${late?'risk':''}">${esc(dt(r.due_at))}${late?' 逾期':''}</span>`:'—'}</td>
         <td data-l="提报">${esc(r.created_name||'')}</td>

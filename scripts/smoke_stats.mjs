@@ -70,6 +70,24 @@ const trendWinApi = (s.trend || []).reduce((a, x) => a + x.win, 0);
 const trendWinSql = q("SELECT COUNT(*) n FROM customers WHERE deleted_at IS NULL AND stage IN ('成交客户','方案下单','落地交付安装','已结案')")[0].n;
 check("趋势图成交段与明细一致", trendWinApi === trendWinSql, `接口 ${trendWinApi} / 明细 ${trendWinSql}`);
 
+// ⑤ 员工已收/未收必须随日期区间过滤（之前是全店口径，不随筛选变化）
+{
+  const all = q("SELECT substr(created_at,1,10) d FROM customers WHERE deleted_at IS NULL ORDER BY created_at");
+  const mid = all[Math.floor(all.length / 2)].d;
+  const [s2, j2] = await call("GET", `/api/stats?from=${mid}&to=2099-12-31`);
+  const apiN = (j2?.people || []).reduce((a, p) => a + (p.paid || 0) + (p.unpaid || 0), 0);
+  const exp = q(`SELECT COALESCE(owner_id,-1) oid, COALESCE(SUM(paid_amount),0) paid,
+      COALESCE(SUM(CASE WHEN deal_amount>paid_amount THEN deal_amount-paid_amount ELSE 0 END),0) unpaid
+    FROM customers WHERE deleted_at IS NULL AND created_at>=? AND created_at<=? GROUP BY owner_id`, mid, "2099-12-31T23:59:59+08:00");
+  const expN = exp.reduce((a, r) => a + r.paid + r.unpaid, 0);
+  const allN = q("SELECT COALESCE(SUM(paid_amount),0) p FROM customers WHERE deleted_at IS NULL")[0].p;
+  check("员工已收/未收随日期区间过滤", s2 === 200 && expN !== allN && Math.abs(apiN - expN) < 0.01, `区间 ${mid} 起：接口 ${apiN} / 明细 ${expN} / 全部 ${allN}`);
+  const delivN = (j2?.people || []).reduce((a, p) => a + (p.deliv || 0), 0);
+  check("进场次数随日期区间过滤", s2 === 200 && delivN === 0, `区间内进场 ${delivN}`);
+}
+// ⑥ 员工业绩行带离职标记字段（已删除员工要能标注，不与同名在职员工混淆）
+check("员工业绩行带 deleted 标记", (s.people || []).length > 0 && (s.people || []).every(p => typeof p.deleted === "boolean"));
+
 db.close();
 srv.kill("SIGKILL"); await new Promise((r) => setTimeout(r, 800));
 console.log(fails ? `\n失败 ${fails} 项` : `\n全部通过 ${passes} 项`);

@@ -1,0 +1,49 @@
+# 道未 Keflow V2.0 开发进度
+
+> 每个阶段结束后更新本文件；其他开发窗口接手前先读这里，避免重复开发。
+
+## 当前阶段
+第一阶段：基础缺陷与数据准确性（进行中，本分支完成第一轮）
+
+## 分支与协作
+- 开发分支：`fix/v2-phase1`（基于 `fix/v2-foundation@f0c6bc9`，独立 worktree `C:\Users\Robin\home\keflow-v2-phase1`）
+- 线上版本：`main@9b20202`（robin95.qzz.io 前端哈希已核对）
+- `fix/v2-foundation` 上的 `9caf251`（baseline）相对 main 少了 4 项已上线功能（总经理/董事长老板级角色、客户列表方案/深化进度列、意向·定金·成交三环图、九段漏斗按负责人筛选）。**2026-12-17 决定：暂不恢复**，后续阶段再定。
+- 另有开发窗口在 `C:\Users\Robin\home\keflow-v2` 目录工作（16:08 提交 f0c6bc9），本阶段全部在独立 worktree 完成，未改该目录。
+
+## 本轮已完成（第一阶段第一轮）
+| 规划条目 | 处理 | 修改文件 |
+|---|---|---|
+| 4.2 待办跳转停在工作台 | `render()` 增加 `warn` 分支 | public/index.html |
+| 4.3 全局 1160px 最大宽 | `main.wide`：工作台/客户/看板/订单/售后/待办/统计/财务用满屏，管理与表单页保留 1160 | public/index.html |
+| 4.4 `.steps/.st` 冲突 | 统计「关键四步」改用 `.stats-steps`，不再被交付流程横向样式覆盖 | public/index.html、public/app.js |
+| 4.5 查看全部 = 老板 | `isBoss` 拆为 `seeAll`（数据范围按 `cust.view_all`），模板仍由 `HOME_RECIPE` 角色/模板决定 | public/app.js |
+| 4.6 退出/切换账号残留 | 新增 `resetAppState()`：退出、切换账号、会话过期时清空 `S.me/perms/tab/cache/视图` 并停止 4s 动态轮询与 30s 消息轮询；登录后页签不在权限内自动回工作台；`go()` 对无权限页签兜底 | public/index.html、public/app.js |
+| 4.6 登录后一直「正在加载」 | `boot()` 返回成败；失败时清掉「登录成功，正在加载…」并给出重试提示 | public/index.html |
+| 4.6 成交全零仍显示排名 | `hasDeal` 为假时渲染空状态「所选区间内还没有成交金额」 | public/app.js |
+| 4.6 无权限也提示「去系统设置」 | 仅 `role.manage`/`user.manage` 持有者看到该提示 | public/app.js |
+| 4.6 手机端退出不明显 | 「更多」菜单增加「退出登录」 | public/app.js |
+| 4.6 售后责任人岗位 | 列表与详情返回并显示 `assignee_position`（取员工档案岗位） | src/issues.js、public/app.js、public/issues.js |
+| 4.6 已删除员工统计混淆 | `/stats` 员工行增加 `deleted` 标记，前端标注「已离职」 | src/index.js、public/app.js |
+| 4.1 遗留：已收/未收、进场次数不随筛选 | `moneyByOwner` 应用页面日期区间与负责人范围；进场次数按实际进场日期 + 负责人范围统计；删除无引用的 `deliveries` 死查询 | src/index.js |
+| 测试基线 | `smoke_stats` +3（区间过滤、进场过滤、deleted 标记）、`smoke_aftersales` +2（岗位字段）；CI 接入 `smoke_regress`、`smoke_stats` | scripts/*.mjs、.github/workflows/docker.yml |
+
+## 测试结果（2026-12-17）
+- 接口冒烟：14 个脚本全部通过，共 331 项断言（aftersales 20、delivery 28、finance 31、fixes 16、flow 24、hr 20、issues 41、messaging 24、orderflow 17、p0p1 51、regress 11、stats 12、transfer 24、verify_perms 12）
+- 真实浏览器（Chrome 158 headless，隔离测试库，20 项全部通过）：待办跳转、宽屏 2560 用满/管理页 1160、关键四步铺满、售后岗位显示、已离职标注、零成交不排名、退出清理、切换账号回工作台、销售导航无管理入口、无权限无设置提示、手机「更多」含退出登录
+- 截图：`docs/phase1/`（02 宽屏工作台、03 统计关键四步、08 手机更多菜单）
+- 未做：登录后性能耗时测量（需要真实账号与网络环境，放到第八阶段）
+
+## 已知问题 / 留到后续阶段
+- 离职归档接口会把名下客户转给操作人，历史业绩按「当前负责人」归属会随之转移——「历史归属 vs 当前归属」口径属于第七阶段（统一统计口径）
+- 岗位 `position` 与角色仍半耦合（建账号时把角色名写入岗位），彻底分离在第三阶段
+- `funnelByOwner` 查询已计算但前端未使用（main 上的漏斗按负责人筛选未恢复）
+- 人事账号没有独立角色（默认角色表里无 hr），线上「人事」是自定义角色，其菜单取决于是否授予 `user.manage`
+- 9caf251 回退的 4 项功能暂不恢复（见上）
+
+## 下一步
+- 第一阶段剩余：登录后性能基线测量；人事/交付线上角色配置核对（需线上库只读查询授权）
+- 第二阶段：统一设计变量、导航、卡片/表格/筛选组件、宽屏与移动端适配
+
+## 修改文件
+public/index.html、public/app.js、public/issues.js、src/index.js、src/issues.js、scripts/smoke_stats.mjs、scripts/smoke_aftersales.mjs、.github/workflows/docker.yml、docs/DEVELOPMENT_PROGRESS.md、docs/TEST_REPORT.md、docs/phase1/*.png

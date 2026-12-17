@@ -175,6 +175,7 @@ label{display:block;margin:12px 0 5px;font-size:12px;font-weight:500;color:var(-
 .tsearch input:hover{background:#f1f3f6}
 .tsearch input:focus{background:#fff;border-color:var(--acc);box-shadow:0 0 0 3px rgba(47,107,255,.12)}
 main{flex:1;width:100%;max-width:1160px;margin:0 auto;padding:24px 28px 44px}
+main.wide{max-width:none}
 
 /* ---------- 页头 ---------- */
 .phead{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:0 0 18px}
@@ -365,6 +366,15 @@ td{font-variant-numeric:tabular-nums}
   font-size:12px;font-weight:700;color:#fff;position:relative;z-index:1;font-variant-numeric:tabular-nums}
 .steps .st .nlab{font-size:11.5px;color:var(--mut);text-align:center;line-height:1.35;white-space:nowrap}
 .steps .st .nlab b{display:block;color:var(--fg);font-size:13px}
+
+/* 统计页「关键四步」专用：与交付流程的横向 .steps 分开，避免互相覆盖 */
+.stats-steps{display:flex;align-items:flex-start;gap:0;margin:6px 0 2px}
+.stats-steps .st{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:7px;position:relative}
+.stats-steps .st:not(:last-child):after{content:"";position:absolute;top:15px;left:50%;width:100%;height:2px;background:var(--line2)}
+.stats-steps .st .dot{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-size:12px;font-weight:700;color:#fff;position:relative;z-index:1;font-variant-numeric:tabular-nums}
+.stats-steps .st .nlab{font-size:11.5px;color:var(--mut);text-align:center;line-height:1.35;white-space:nowrap}
+.stats-steps .st .nlab b{display:block;color:var(--fg);font-size:13px}
 
 .prank{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line2);font-size:13px}
 .prank:first-of-type{border-top:none}
@@ -904,7 +914,7 @@ async function api(path, opt){
     // 会话过期：不再只提示「请先登录」，直接清理并回到登录页，避免误以为操作成功
     if(r.status===401 && !/\/login$/.test(path)){
       try{ localStorage.removeItem('sid'); }catch(e){}
-      S.sid = null; S.dash = null; S.cache = {};
+      S.sid = null; resetAppState();
       const err = new Error('登录已过期，请重新登录');
       err.expired = true;
       if(typeof showLogin==='function') showLogin();
@@ -929,8 +939,11 @@ document.addEventListener('keydown', e=>{ if(e.key==='Escape' && $('#mask').clas
 
 function render(){
   const v = $('#view');
+  // 页面宽度：业务列表/看板/统计/财务用满屏，表单与设置页保留 1160 最大宽
+  const mn = document.querySelector('main'); if(mn) mn.classList.toggle('wide', ['home','list','board','proj','issues','warn','stats','finance'].includes(S.tab));
   if(S.tab==='home') viewHome(v);
   else { if(typeof stopFeed==='function') stopFeed(); if(S.tab==='board') viewBoard(v);
+  else if(S.tab==='warn') viewWarn(v);
   else if(S.tab==='proj') viewProj(v);
   else if(S.tab==='list') viewList(v);
   else if(S.tab==='issues') viewIssues(v);
@@ -965,13 +978,15 @@ async function boot(){
     S.myrank = me.my_rank||0; S.dash = me.dash||null; S.workflow = me.workflow||null; S.template = me.my_template||null;
     await ensureApp();
     $('#login').classList.add('hide'); $('#app').classList.remove('hide');
+    const tabs = navTabs().map(t=>t[0]); if(!tabs.includes(S.tab)) S.tab = 'home';
     buildNav(); render();
     if(typeof paintMsgBell==='function') paintMsgBell();
     if(window.__msgTimer) clearInterval(window.__msgTimer);
     window.__msgTimer=setInterval(()=>{ if(typeof paintMsgBell==='function') paintMsgBell(); },30000);
-  }catch(e){ showLogin(); }
+  }catch(e){ showLogin(); return false; }
+  return true;
 }
-function showLogin(){ $('#login').classList.remove('hide'); $('#app').classList.add('hide'); loadPublicBrand(); }
+function showLogin(){ const e=$('#lgErr'); if(e) e.innerHTML=''; $('#login').classList.remove('hide'); $('#app').classList.add('hide'); loadPublicBrand(); }
 
 async function doLogin(){
   const u = $('#lu').value.trim(), p = $('#lp').value;
@@ -982,13 +997,24 @@ async function doLogin(){
     if(!r.ok){ $('#lgErr').innerHTML = `<div class="err">${esc(j.error||'登录失败')}</div>`; return; }
     S.sid = j.sid; localStorage.setItem('sid', j.sid);
     $('#lgErr').innerHTML = '<div class="hint">登录成功，正在加载…</div>';
-    await boot();
+    resetAppState();
+    if(!(await boot())){ $('#lgErr').innerHTML = '<div class="err">登录后加载失败，请检查网络后重试</div>'; return; }
     if(j.must_change){ toast('请尽快在「管理」里改掉初始密码', 'warn'); }
   }catch(e){ $('#lgErr').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
+// 退出/切换账号：清掉上一个账号的全部前端状态与定时器，避免残留页面、缓存和轮询
+function resetAppState(){
+  if(typeof stopFeed==='function') stopFeed();
+  if(window.__msgTimer){ clearInterval(window.__msgTimer); window.__msgTimer = null; }
+  if(typeof resetAppCaches==='function') resetAppCaches();
+  S.me = {}; S.perms = []; S.roles = {}; S.rolesMeta = []; S.permDef = []; S.myrank = 0;
+  S.dash = null; S.workflow = null; S.cache = {}; S.tab = 'home';
+  const v = $('#view'); if(v) v.innerHTML = '';
+}
 async function doLogout(){
   try{ await api('/logout', {method:'POST'}); }catch(e){}
-  localStorage.removeItem('sid'); S.sid = null; S.dash = null; S.cache = {};
+  localStorage.removeItem('sid'); S.sid = null;
+  resetAppState();
   showLogin(); $('#lp').value = '';
 }
 

@@ -892,10 +892,8 @@ async function api(req, env, url) {
       SUM(CASE WHEN c.stage!='新增客户' THEN 1 ELSE 0 END) touch,
       SUM(CASE WHEN c.max_rank>=3 THEN 1 ELSE 0 END) quote, SUM(CASE WHEN c.max_rank>=4 THEN 1 ELSE 0 END) dep,
       SUM(CASE WHEN c.stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win, COALESCE(SUM(c.deal_amount),0) deal,
-      SUM(CASE WHEN c.pool='无效' THEN 1 ELSE 0 END) void
+      SUM(CASE WHEN c.pool='无效' THEN 1 ELSE 0 END) void, MAX(u.deleted_at) owner_deleted_at
       FROM customers c LEFT JOIN users u ON u.id=c.owner_id${Wc.w} AND (u.username IS NULL OR u.username<>'admin') GROUP BY c.owner_id ORDER BY win DESC, n DESC`, ...W.a));
-    // 交付侧：每人进场次数（旧 deliveries 表口径，保留兼容；project_nodes 口径见 4.1 后续阶段）
-    addQ("deliveries", "按负责人进场次数", B(`SELECT c.owner_id,COUNT(*) deliv FROM deliveries d JOIN customers c ON c.id=d.customer_id${Wc.w} GROUP BY c.owner_id`, ...W.a));
     // 时间趋势（按天或按月，看区间长度）
     const days = from && to ? Math.round((new Date(to) - new Date(from)) / 86400e3) + 1 : 365;
     const g = days <= 62 ? "substr(created_at,1,10)" : "substr(created_at,1,7)";
@@ -931,21 +929,26 @@ async function api(req, env, url) {
     const chans = R("channels").map(r => ({ ...r, winRate: pct(r.win, r.n), quoteRate: pct(r.quote, r.n) }));
     const dlvByOwner = {};
     // 员工进场次数：新流程的进场都记在交付项目节点上（kind='install'）；旧 deliveries 表仅作兼容
+    // 口径：安装数量 = 实际进场日期（节点 created_at）落在所选区间；负责人范围与页面筛选一致
+    const instW = ["n.kind='install'"], instA = [];
+    if (from) { instW.push("n.created_at>=?"); instA.push(from); }
+    if (to) { instW.push("n.created_at<=?"); instA.push(to + "T23:59:59+08:00"); }
+    if (sc.sql) { instW.push(sc.sql.replace(/^\s*AND\s+/i, "").replace("owner_id", "p.owner_id")); instA.push(...sc.args); }
     for (const r of await all(env, `SELECT p.owner_id, COUNT(*) n FROM project_nodes n JOIN projects p ON p.id=n.project_id
-      WHERE n.kind='install' GROUP BY p.owner_id`)) {
+      WHERE ${instW.join(" AND ")} GROUP BY p.owner_id`, ...instA)) {
       const k = r.owner_id == null ? "null" : String(r.owner_id);
       dlvByOwner[k] = (dlvByOwner[k] || 0) + (r.n || 0);
     }
-    // 每人自己的合同额 / 已收 / 待收（按明细聚合，不再依赖结果集的固定下标）
+    // 每人自己的合同额 / 已收 / 待收（按明细聚合；日期区间与负责人范围和页面筛选一致）
     const moneyByOwner = {};
     for (const r of await all(env, `SELECT COALESCE(owner_id,-1) oid, COALESCE(SUM(deal_amount),0) deal,
         COALESCE(SUM(paid_amount),0) paid,
         COALESCE(SUM(CASE WHEN deal_amount>paid_amount THEN deal_amount-paid_amount ELSE 0 END),0) unpaid
-      FROM customers WHERE deleted_at IS NULL GROUP BY owner_id`)) moneyByOwner[r.oid === -1 ? "null" : String(r.oid)] = r;
+      FROM customers${W.w} GROUP BY owner_id`, ...W.a)) moneyByOwner[r.oid === -1 ? "null" : String(r.oid)] = r;
     const people = R("people").map(r => {
       const key = r.owner_id == null ? "null" : String(r.owner_id);
       const valid = Math.max(0, r.n - (r.void || 0));
-      return { ...r, valid,
+      return { ...r, valid, deleted: !!r.owner_deleted_at,
         winRate: pct(r.win, r.n),            // 成交率（含无效）：成交 / 全部录入
         winRateValid: pct(r.win, valid),     // 净成交率：成交 / 有效客户
         quoteRate: pct(r.quote, r.n), depRate: pct(r.dep, r.n), voidRate: pct(r.void, r.n),
