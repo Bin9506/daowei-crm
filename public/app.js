@@ -1030,7 +1030,7 @@ body = custProjCard(c) + `
         <tr class="versrow" id="vers-${x.id}" style="display:${open?'':'none'}"><td colspan="6" data-l="方案版本" style="background:#fafbfd">
           <div class="vlist"><p class="hint">加载中…</p></div>
           ${(canEd || x.designer_id===S.me.id)?`<div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line2)">
-            <div><label>上传新版本（图片）</label><input id="vfile-${x.id}" type="file" accept="image/*"></div>
+            <div><label>上传新版本（图片 / PDF / DWG / DXF）</label><input id="vfile-${x.id}" type="file" accept="image/*,.pdf,.dwg,.dxf"></div>
             <div><label>版本备注（可选）</label><input id="vnote-${x.id}" placeholder="比如：按客户意见调整了厨房"></div>
             <div class="btncell"><button class="sm pri" onclick="uploadVersion(${x.id},${c.id})">上传新版本</button></div>
           </div>`:''}
@@ -1202,21 +1202,40 @@ async function loadVersions(id){
   try{
     const r = await api('/design-tasks/'+id+'/versions');
     const rows = r.rows || [];
+    const metas = await Promise.all(rows.map(v => api('/file?key='+encodeURIComponent(v.file_key)+'&meta=1').catch(()=>null)));
+    const kind = (m) => {
+      const mime = (m && m.mime) || '', name = (m && m.name) || '';
+      if(/dwg|dxf/i.test(mime) || /\.(dwg|dxf)$/i.test(name)) return 'dwg';
+      if(mime === 'application/pdf') return 'pdf';
+      if(/^image\//.test(mime)) return 'img';
+      return 'other';
+    };
     box.innerHTML = rows.length ? `<table><thead><tr><th>版本</th><th>文件</th><th>时间</th><th>备注</th></tr></thead><tbody>${
-      rows.map(v=>`<tr><td>V${v.version}</td><td><a href="/api/file?key=${encodeURIComponent(v.file_key)}" target="_blank">查看</a></td>
-        <td>${esc(String(v.created_at||'').replace('T',' ').slice(0,16)||'—')}</td><td>${esc(v.note||'—')}</td></tr>`).join('')
+      rows.map((v,i)=>{
+        const m = metas[i], href = '/api/file?key='+encodeURIComponent(v.file_key);
+        const k = kind(m);
+        const file = k==='dwg' ? `<span class="hint">${esc((m&&m.name)||'图纸文件')}</span> <a href="${href}" download>下载</a>`
+          : k==='pdf' ? `<a href="${href}" target="_blank">预览</a>`
+          : k==='img' ? `<a href="${href}" target="_blank"><img class="thumb" src="${href}" alt="方案 V${v.version}"></a>`
+          : `<a href="${href}" target="_blank">查看</a>`;
+        return `<tr><td>V${v.version}</td><td>${file}</td>
+        <td>${esc(String(v.created_at||'').replace('T',' ').slice(0,16)||'—')}</td><td>${esc(v.note||'—')}</td></tr>`;
+      }).join('')
     }</tbody></table>` : '<p class="hint">还没有方案版本</p>';
   }catch(e){ box.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
 async function uploadVersion(tid, cid){
   const inp = document.getElementById('vfile-'+tid);
   const file = inp && inp.files[0];
-  if(!file){ toast('请选择方案图片','bad'); return; }
+  if(!file){ toast('请选择方案文件','bad'); return; }
   try{
     toast('上传中…');
-    const key = await upPhoto(file, cid);
+    const fd = new FormData();
+    fd.append('file', file);
+    if(cid) fd.append('cid', String(cid));
+    const up = await api('/upload', {method:'POST', body:fd, headers:{'x-sid':S.sid||''}});
     const noteEl = document.getElementById('vnote-'+tid);
-    await api('/design-tasks/'+tid+'/versions', {method:'POST', body:JSON.stringify({file_key:key, note:(noteEl?noteEl.value:'').trim()})});
+    await api('/design-tasks/'+tid+'/versions', {method:'POST', body:JSON.stringify({file_key:up.key, note:(noteEl?noteEl.value:'').trim()})});
     toast('新版本已上传','ok');
     S.cache.designOpen = tid;
     await openCust(cid, 'design');

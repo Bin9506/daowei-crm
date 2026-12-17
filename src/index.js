@@ -1499,7 +1499,7 @@ async function api(req, env, url) {
 
   /* 上传 / 读文件：R2 未启用时落 D1 photos 表（base64），前端接口不变 */
   if (p === "/upload" && m === "POST") {
-    let b64 = "", mime = "image/jpeg", cid = null;
+    let b64 = "", mime = "image/jpeg", cid = null, name = "";
     const ct = (req.headers.get("content-type") || "").toLowerCase();
     if (ct.includes("application/json")) {
       const b = await body();
@@ -1507,43 +1507,78 @@ async function api(req, env, url) {
       const mm = raw.match(/^data:([\w/+.-]+);base64,(.*)$/s);
       if (mm) { mime = mm[1]; b64 = mm[2]; } else b64 = raw;
       if (b.cid) cid = Number(b.cid) || null;
+      name = String(b.name || "").trim().slice(0, 200);
     } else {
       const form = await req.formData();
       const f = form.get("file");
       if (!f || !f.size) return bad("没有文件");
-      if (f.size > 1024 * 1024) return bad("单张不超过 1MB，请压缩后再传", 413);
-      mime = f.type || "image/jpeg";
+      mime = f.type || "application/octet-stream";
+      name = String(f.name || "").trim().slice(0, 200);
       const buf = new Uint8Array(await f.arrayBuffer());
       let str = "";
       for (let i = 0; i < buf.length; i += 0x8000) str += String.fromCharCode(...buf.subarray(i, i + 0x8000));
       b64 = btoa(str);
     }
     if (!b64) return bad("没有文件");
-    if (!/^image\//.test(mime)) return bad("只能上传图片");
+    // 放行图片 / PDF / DWG / DXF；octet-stream 仅在文件名以 .dwg/.dxf 结尾时放行
+    const isDwgName = (n) => /\.(dwg|dxf)$/i.test(n || "");
+    const allowed = /^image\//.test(mime) || mime === "application/pdf" ||
+      ["image/vnd.dwg", "application/dwg", "application/x-dwg", "application/dxf"].includes(mime) ||
+      ((mime === "application/octet-stream" || !mime) && isDwgName(name));
+    if (!allowed) return bad("不支持的文件类型");
     b64 = b64.replace(/\s+/g, "");
     const size = Math.floor(b64.length * 3 / 4);
-    if (size > 1200 * 1024) return bad("照片太大（" + Math.round(size / 1024) + "KB），请压到 1.2MB 以内", 413);
-    const ext = (mime.split("/")[1] || "jpeg").replace(/[^a-z0-9]/g, "").slice(0, 5) || "jpg";
+    if (size > 12 * 1024 * 1024) return bad("文件太大（" + Math.round(size / 1024) + "KB），请控制在 12MB 以内", 413);
+    const ext = (name.match(/\.([a-z0-9]{1,8})$/i)?.[1] || mime.split("/")[1] || "bin")
+      .toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8) || "bin";
     const key = `p/${dayCN()}/${crypto.randomUUID()}.${ext}`;
     if (env.BUCKET) {
-      await env.BUCKET.put(key, b64ToBuf(b64), { httpMetadata: { contentType: mime } });
+      await env.BUCKET.put(key, b64ToBuf(b64), { httpMetadata: { contentType: mime }, customMetadata: { name } });
     } else {
-      await run(env, "INSERT INTO photos(key,cid,mime,b64,size,by_id,created_at) VALUES(?,?,?,?,?,?,?)",
-        key, cid, mime, b64, size, me?.id || null, nowCN());
+      try {
+        await run(env, "INSERT INTO photos(key,cid,mime,b64,size,by_id,created_at,name) VALUES(?,?,?,?,?,?,?,?)",
+          key, cid, mime, b64, size, me?.id || null, nowCN(), name || null);
+      } catch (e) {
+        // 兼容尚未执行 019 迁移（photos 无 name 列）的库
+        await run(env, "INSERT INTO photos(key,cid,mime,b64,size,by_id,created_at) VALUES(?,?,?,?,?,?,?)",
+          key, cid, mime, b64, size, me?.id || null, nowCN());
+      }
     }
-    return json({ ok: true, key, size, url: "/api/file?key=" + encodeURIComponent(key) });
+    return json({ ok: true, key, size, mime, name, url: "/api/file?key=" + encodeURIComponent(key) });
   }
   if (p === "/file" && m === "GET") {
     const key = url.searchParams.get("key");
     if (!key) return bad("缺少 key");
+    const metaOnly = url.searchParams.get("meta") === "1";
+    const isDwg = (mime, name) => /dwg|dxf/i.test(mime || "") || /\.(dwg|dxf)$/i.test(name || "");
+    // 非 ASCII 文件名用 filename*（RFC 5987），同时给 ASCII 回退
+    const fileHeaders = (mime, name) => {
+      const n = String(name || "").replace(/[\r\n]/g, "").trim() || key.split("/").pop() || "file";
+      const ascii = n.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "") || "file";
+      const encoded = encodeURIComponent(n).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+      const type = isDwg(mime, name) ? "attachment" : "inline";
+      return {
+        "content-type": mime || "application/octet-stream",
+        "cache-control": "private,max-age=86400",
+        "content-disposition": `${type}; filename="${ascii}"; filename*=UTF-8''${encoded}`,
+        "x-content-type-options": "nosniff",
+      };
+    };
     if (env.BUCKET) {
       const obj = await env.BUCKET.get(key);
       if (!obj) return bad("文件不存在", 404);
-      return new Response(obj.body, { headers: { "content-type": obj.httpMetadata?.contentType || "image/jpeg", "cache-control": "private,max-age=86400" } });
+      const mime = obj.httpMetadata?.contentType || "application/octet-stream";
+      const name = obj.customMetadata?.name || "";
+      if (metaOnly) return json({ ok: true, key, mime, name, size: obj.size });
+      return new Response(obj.body, { headers: fileHeaders(mime, name) });
     }
-    const row = await one(env, "SELECT mime,b64 FROM photos WHERE key=?", key);
+    let row;
+    try { row = await one(env, "SELECT mime,b64,size,name FROM photos WHERE key=?", key); }
+    catch (e) { row = await one(env, "SELECT mime,b64,size FROM photos WHERE key=?", key); }
     if (!row) return bad("文件不存在", 404);
-    return new Response(b64ToBuf(row.b64), { headers: { "content-type": row.mime || "image/jpeg", "cache-control": "private,max-age=86400" } });
+    const mime = row.mime || "image/jpeg", name = row.name || "";
+    if (metaOnly) return json({ ok: true, key, mime, name, size: row.size || 0 });
+    return new Response(b64ToBuf(row.b64), { headers: fileHeaders(mime, name) });
   }
 
   /* 导出 Excel 可打开的 CSV（UTF-8 BOM + CRLF） */
