@@ -1112,10 +1112,13 @@ async function api(req, env, url) {
     const totDep = fn("定金客户");
     const totQuote = fn("方案报价");
     const totTouch = totN - fnRaw("新增客户");
+    // 逐段转化（2026-12-17 门店要求）：意向 / 新增、定金 / 意向、成交 / 定金；分母为 0 时后端给 0，前端大数字显示 —
+    const totIntent = fn("意向客户");
     const conv = { n: totN, valid: totN - (pools.find(x => x.pool === "无效") || { n: 0 }).n,
-      touch: totTouch, quote: totQuote, dep: totDep, win: totWin,
+      touch: totTouch, quote: totQuote, dep: totDep, win: totWin, intent: totIntent,
       touchRate: pct(totTouch, totN), quoteRate: pct(totQuote, totN), depRate: pct(totDep, totN),
-      winRate: pct(totWin, totN), winRateValid: pct(totWin, totN - (pools.find(x => x.pool === "无效") || { n: 0 }).n) };
+      winRate: pct(totWin, totN), winRateValid: pct(totWin, totN - (pools.find(x => x.pool === "无效") || { n: 0 }).n),
+      intentRate: pct(totIntent, totN), depRateIntent: pct(totDep, totIntent), winRateDep: pct(totWin, totDep), quoteRateIntent: pct(totQuote, totIntent) };
     return json({ range: { from, to, label: range ? range.label : (from || to ? "自定义" : "全部") }, funnel, pools, amt: noMoney(amt, ["quote", "deal", "paid"]),
       contracts: noMoney({ deal: contractDeal?.deal || 0, n: contractDeal?.n || 0, by_month: (contractMonth || []).map(r => noMoney(r, ["deal"])) }, ["deal"]),
       design, delivery, issues, cash: noMoney(cash, ["paid_in_range", "refund_in_range", "net"]),
