@@ -253,13 +253,13 @@ async function main() {
     check("详情页登记跟进", fu.includes(FOLLOW) && fu.includes("跟进记录 · 1"));
     // 项目流程与负责人：销售在客户上直接指派方案 / 深化负责人
     await ev(`custTab('overview')`);
-    await waitFor(`document.querySelector('#custFlow .cf-st')`, 15000, "流程条");
+    await waitFor(`document.querySelector('#custFlow .cf-steps .st')`, 15000, "流程条");
     const flowBefore = await txt("#custFlow");
-    check("客户详情显示项目流程条（12 个环节）", (await ev(`document.querySelectorAll('#custFlow .cf-st').length`)) === 12 && flowBefore.includes("待安排"));
+    check("客户详情显示项目进度条（客户 9 个阶段）", (await ev(`document.querySelectorAll('#custFlow .cf-steps .st').length`)) === 9 && flowBefore.includes("待安排"));
     const pickUser = await ev(`(async()=>{const r=await api('/assignees'); const u=(r.rows||[]).find(x=>x.name!=='老板'); return u ? {id:u.id,name:u.name} : null;})()`);
     await ev(`(async()=>{const r=await api('/assignees'); const sel=document.querySelector('#cfScheme'); sel.innerHTML='<option value="">—</option>'+r.rows.map(x=>'<option value="'+x.id+'">'+x.name+'</option>').join(''); sel.value='${pickUser.id}'; return true;})()`);
     await ev(`saveCustDesign(${cid})`);
-    await waitFor(`document.querySelector('#custFlow .cf-st.current, #custFlow .cf-st') && document.querySelector('#custFlow').innerText.includes(${JSON.stringify(pickUser.name)})`, 15000, "指派后流程条显示方案负责人");
+    await waitFor(`document.querySelector('#custFlow .cf-steps .st') && document.querySelector('#custFlow').innerText.includes(${JSON.stringify(pickUser.name)})`, 15000, "指派后流程条显示方案负责人");
     check("销售指派方案负责人后流程条立即显示", (await txt("#custFlow")).includes(pickUser.name));
     await shot("07-customer-flow");
     await ev(`go('list')`);
