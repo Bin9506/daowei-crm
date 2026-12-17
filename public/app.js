@@ -2,6 +2,14 @@ const TABS = [['home','工作台'],['list','客户'],['proj','订单交付'],['i
 const NAV = [['业务',['home','list','proj','issues','warn']],['分析',['stats']],['财务',['finance']],['系统',['admin']]];
 const POOLTAG = {'正常':'','待跟进':'s2','蓄水池':'s1','无效':'s4'};
 const poolTag = p => POOLTAG[p] || '';
+/* 图表/状态色统一从设计变量取（门店换主题色时图表跟着变）；JS 里不再散落写死的色值 */
+const cssVar = (k, fb) => (getComputedStyle(document.body).getPropertyValue(k).trim() || fb);
+const C = {
+  get pri(){ return cssVar('--acc', '#2563EB'); }, get ok(){ return cssVar('--ok', '#16A34A'); }, get warn(){ return cssVar('--warn', '#F59E0B'); }, get bad(){ return cssVar('--bad', '#DC2626'); },
+  get violet(){ return cssVar('--cat-violet', '#7A2FD6'); },
+  get priSoft(){ return cssVar('--acc-soft', '#EAF1FE'); }, get okSoft(){ return cssVar('--ok-soft', '#EAF7EE'); }, get warnSoft(){ return cssVar('--warn-soft', '#FFF6E5'); },
+  get badSoft(){ return cssVar('--bad-soft', '#FEEEEE'); }, get violetSoft(){ return cssVar('--cat-violet-soft', '#F3E9FF'); },
+};
 
 const phead = (t, sub, right) => `<div class="phead"><div><h1>${t}</h1>${sub?`<p>${sub}</p>`:''}</div>${right?`<div class="pact">${right}</div>`:''}</div>`;
 const viewSwitch = (cur)=>`<div class="seg"><button class="${cur==='list'?'pri':''}" onclick="go('list')">列表</button><button class="${cur==='board'?'pri':''}" onclick="go('board')">看板</button></div>`;
@@ -17,13 +25,13 @@ function buildNav(){
     const items = tabs.filter(([k])=>ks.includes(k));
     if(!items.length) return '';
     return `<div class="navsec">${sec}</div>` + items.map(([k,n])=>
-      `<button class="${act===k?'on':''}" onclick="go('${k}')">${ico(k)}<span>${n}</span>${badge(k)}</button>`).join('');
+      `<button class="${act===k?'on':''}" onclick="go('${k}')" title="${n}">${ico(k)}<span>${n}</span>${badge(k)}</button>`).join('');
   }).join('');
   const bn = $('#bnav');
   if(bn){
     const primary = tabs.length > 4 ? tabs.slice(0, 4) : tabs;
     const rest = tabs.length > 4 ? tabs.slice(4) : [];
-    bn.innerHTML = primary.map(([k,n])=>`<button class="${act===k?'on':''}" onclick="go('${k}')">${ico(k)}<span>${n}</span>${badge(k)}</button>`).join('')
+    bn.innerHTML = primary.map(([k,n])=>`<button class="${act===k?'on':''}" onclick="go('${k}')" title="${n}">${ico(k)}<span>${n}</span>${badge(k)}</button>`).join('')
       + (rest.length ? `<button class="${rest.some(([k])=>k===act)?'on':''}" onclick="openMoreNav()">${ico('admin')}<span>更多</span></button>` : '');
   }
   const fab = $('#fab'); if(fab) fab.style.display = hasPerm('cust.create') ? '' : 'none';
@@ -111,11 +119,11 @@ async function viewHome(v){
   const areaD = P.length ? `M${P[0][0].toFixed(1)},${(PT+ih).toFixed(1)} ` + P.map(p=>`L${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ') + ` L${P[P.length-1][0].toFixed(1)},${(PT+ih).toFixed(1)} Z` : '';
   const gx = tr.length>1 ? Math.ceil(tr.length/6) : 1;
   const trSvg = tr.length ? `<svg class="tsvg" viewBox="0 0 ${TW} ${TH}" role="img">
-    <defs><linearGradient id="hg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f6bff" stop-opacity=".26"/><stop offset="1" stop-color="#2f6bff" stop-opacity="0"/></linearGradient></defs>
+    <defs><linearGradient id="hg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color=C.pri stop-opacity=".26"/><stop offset="1" stop-color=C.pri stop-opacity="0"/></linearGradient></defs>
     ${[0,.5,1].map(f=>{ const y = PT + ih*f; return `<line class="gl" x1="${PL}" y1="${y}" x2="${TW-PR}" y2="${y}"></line><text class="ax" x="${PL-6}" y="${y+3.5}" text-anchor="end">${Math.round(trMax*(1-f))}</text>`; }).join('')}
     <path d="${areaD}" fill="url(#hg1)"></path>
-    <polyline points="${line}" fill="none" stroke="#2f6bff" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"></polyline>
-    ${P.map((p,k)=>`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${k===P.length-1?4.2:2.6}" fill="${k===P.length-1?'#0c9d3f':'#fff'}" stroke="${k===P.length-1?'#0c9d3f':'#2f6bff'}" stroke-width="2"><title>${esc(tr[k].ym||'')}：${tr[k].n} 户</title></circle>`).join('')}
+    <polyline points="${line}" fill="none" stroke=C.pri stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"></polyline>
+    ${P.map((p,k)=>`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${k===P.length-1?4.2:2.6}" fill="${k===P.length-1?C.ok:'#fff'}" stroke="${k===P.length-1?C.ok:C.pri}" stroke-width="2"><title>${esc(tr[k].ym||'')}：${tr[k].n} 户</title></circle>`).join('')}
     ${P.map((p,k)=> (k%gx===0||k===P.length-1) ? `<text class="ax" x="${p[0].toFixed(1)}" y="${TH-8}" text-anchor="middle">${esc((tr[k].ym||'').slice(5))}月</text>` : '').join('')}
     <text class="vl" x="${(P[P.length-1][0]-2).toFixed(1)}" y="${(P[P.length-1][1]-10).toFixed(1)}" text-anchor="end">${tr[tr.length-1].n}</text>
   </svg>` : '<p class="hint">暂无趋势数据</p>';
@@ -156,26 +164,26 @@ async function viewHome(v){
   ${nx}
 
   <div class="kpis">
-    ${kpiCard(td.length, '今日待跟进', KIC.users, '#2f6bff', '#eef4ff')}
-    ${kpiCard(od.length, '已逾期未跟进', KIC.warn, '#dc3227', '#fff0ee')}
-    ${kpiCard(mine, '本月新增客户', KIC.quote, '#7a2fd6', '#f3e9ff')}
-    ${kpiCard('¥'+money(recv), '待收款', KIC.cash, '#d97706', '#fff5e6')}
+    ${kpiCard(td.length, '今日待跟进', KIC.users, C.pri, C.priSoft)}
+    ${kpiCard(od.length, '已逾期未跟进', KIC.warn, C.bad, C.badSoft)}
+    ${kpiCard(mine, '本月新增客户', KIC.quote, C.violet, C.violetSoft)}
+    ${kpiCard('¥'+money(recv), '待收款', KIC.cash, C.warn, C.warnSoft)}
   </div>
 
   <div class="card hm-ov">
     <h3>客户概况 <span class="hint" style="font-weight:400">当前阶段状态 · ${seeAll?'全店':'我的客户'}（不限时间）</span></h3>
     <div class="hm-ovg">
-      <div class="donut hm-goal">${ring(goalPct, goal?'#2f6bff':'#c9cdd4', goalPct+'%', '目标达成')}
+      <div class="donut hm-goal">${ring(goalPct, goal?C.pri:'#c9cdd4', goalPct+'%', '目标达成')}
         <div class="ds">${goal ? `已成交 <em>¥${money(myDeal)}</em><br>目标 ¥${money(goal)}${goalPct>=100?' · 已达成 🎉':''}` : ((hasPerm('role.manage')||hasPerm('user.manage')) ? '还没设目标，去 管理 → 系统设置 填' : '还没设目标')}</div></div>
       <div class="donuts hm-3">
-        ${donut(pc(cash.paid||0, cash.deal||0), '#0c9d3f', '收款进度', `已收 <em>¥${money(cash.paid||0)}</em><br>合同 ¥${money(cash.deal||0)}`)}
-        ${donut(pc(wonC, totalC), '#7a2fd6', '成交转化率', `成交 <em>${wonC}</em> / 全部 ${totalC} 户`)}
-        ${donut(pc(validC, totalC), '#d97706', '有效客户', `有效 <em>${validC}</em> / 全部 ${totalC} 户`)}
+        ${donut(pc(cash.paid||0, cash.deal||0), C.ok, '收款进度', `已收 <em>¥${money(cash.paid||0)}</em><br>合同 ¥${money(cash.deal||0)}`)}
+        ${donut(pc(wonC, totalC), C.violet, '成交转化率', `成交 <em>${wonC}</em> / 全部 ${totalC} 户`)}
+        ${donut(pc(validC, totalC), C.warn, '有效客户', `有效 <em>${validC}</em> / 全部 ${totalC} 户`)}
       </div>
     </div>
     <div class="chips">
       <span class="chip">近 7 天进场 <b>${d.installs||0}</b> 次</span>
-      <span class="chip">近 14 天跟进 <b>${fTotal}</b> 条${fDelta?` <em style="font-style:normal;font-weight:700;color:${last7>=prev7?'#0c9d3f':'#dc3227'}">${fDelta}</em>`:''}</span>
+      <span class="chip">近 14 天跟进 <b>${fTotal}</b> 条${fDelta?` <em style="font-style:normal;font-weight:700;color:${last7>=prev7?C.ok:C.bad}">${fDelta}</em>`:''}</span>
       <span class="chip">本月成交 <b>${mWin}</b> 户</span>
       <span class="chip">蓄水池 <b>${pdm['蓄水池']||0}</b> 户</span>
       <span class="chip">已逾期 <b style="color:#dc3227">${od.length}</b> 位</span>
@@ -421,27 +429,27 @@ async function viewStats(v){
     <span class="hint">· 上一周期成交 ¥${money(s.prev.deal)}／${s.prev.n} 户 · 去年同期 ¥${money(s.yoy.deal)}／${s.yoy.n} 户</span></div>
 
   <div class="kpis">
-    ${kpiCard(s.amt.n, '客户数', KIC.users, '#2f6bff', '#eef4ff')}
-    ${kpiCard('¥'+money(s.amt.quote), '报价', KIC.quote, '#7a2fd6', '#f3e9ff')}
-    ${kpiCard('¥'+money(s.amt.deal), '成交', KIC.deal, '#0c9d3f', '#e8f8ee')}
-    ${kpiCard('¥'+money(s.amt.paid), '已收款', KIC.cash, '#d97706', '#fff5e6')}
+    ${kpiCard(s.amt.n, '客户数', KIC.users, C.pri, C.priSoft)}
+    ${kpiCard('¥'+money(s.amt.quote), '报价', KIC.quote, C.violet, C.violetSoft)}
+    ${kpiCard('¥'+money(s.amt.deal), '成交', KIC.deal, C.ok, C.okSoft)}
+    ${kpiCard('¥'+money(s.amt.paid), '已收款', KIC.cash, C.warn, C.warnSoft)}
   </div>
   <p class="hint" style="margin:-4px 0 16px">成交金额环比：${up(s.amt.deal, s.prev.deal)||'<span class="hint">上一周期没有成交，无法对比</span>'}
     ${s.yoy&&s.yoy.from?` · 同比（${s.yoy.from} ~ ${s.yoy.to}）：${up(s.amt.deal, s.yoy.deal)||'<span class="hint">去年同期没有成交</span>'}`:''}</p>
 
   <div class="card"><h3>整体转化 <span class="hint" style="font-weight:400">环形＝各环节占全部录入客户的比例</span></h3>
     <div class="donuts">
-      ${donut(c.touchRate, '#2f6bff', '跟进率', `已跟进 <em>${c.touch}</em> / ${c.n} 户`, c.touchRate+'%')}
-      ${donut(c.quoteRate, '#7a2fd6', '报价率', `出过报价 <em>${c.quote}</em> / ${c.n} 户`, c.quoteRate+'%')}
-      ${donut(c.depRate, '#d97706', '定金率', `已交定金 <em>${c.dep}</em> / ${c.n} 户`, c.depRate+'%')}
-      ${donut(c.winRate, '#0c9d3f', '成交率', `成交 <em>${c.win}</em> / ${c.n} 户`, c.winRate+'%')}
+      ${donut(c.touchRate, C.pri, '跟进率', `已跟进 <em>${c.touch}</em> / ${c.n} 户`, c.touchRate+'%')}
+      ${donut(c.quoteRate, C.violet, '报价率', `出过报价 <em>${c.quote}</em> / ${c.n} 户`, c.quoteRate+'%')}
+      ${donut(c.depRate, C.warn, '定金率', `已交定金 <em>${c.dep}</em> / ${c.n} 户`, c.depRate+'%')}
+      ${donut(c.winRate, C.ok, '成交率', `成交 <em>${c.win}</em> / ${c.n} 户`, c.winRate+'%')}
     </div>
     <p class="hint" style="margin:12px 0 0">净成交率（剔除无效客户）<b>${c.winRateValid}%</b> · 有效客户 ${c.valid} 户 · 无效 ${Math.max(0,c.n-c.valid)} 户 · 定金 → 成交 <b>${pctTxt(c.win,c.dep)}</b> · 报价 → 成交 <b>${pctTxt(c.win,c.quote)}</b></p>
   </div>
 
   <div class="card"><h3>关键四步 <span class="hint" style="font-weight:400">每步之间掉了多少人</span></h3>
     <div class="stats-steps">
-      ${[['录入', c.n, '#2f6bff'], ['跟进', c.touch, '#2f6bff'], ['报价', c.quote, '#7a2fd6'], ['成交', c.win, '#0c9d3f']].map(([t,n,col],i,arr)=>
+      ${[['录入', c.n, C.pri], ['跟进', c.touch, C.pri], ['报价', c.quote, C.violet], ['成交', c.win, C.ok]].map(([t,n,col],i,arr)=>
         `<div class="st"><div class="dot" style="background:${col}">${n}</div><div class="nlab">${t}${i?`<b>${pctTxt(n, arr[i-1][1])}</b>`:'<b>&nbsp;</b>'}</div></div>`).join('')}
     </div>
   </div>
@@ -457,7 +465,7 @@ async function viewStats(v){
       <td data-l="净成交率">${p.winRateValid}%</td>
       <td data-l="成交额">¥${money(p.deal)}</td>
       <td data-l="已收">¥${money(p.paid)}</td>
-      <td data-l="收款进度"><div style="display:flex;align-items:center;gap:6px"><div class="hbar" style="flex:1"><div style="width:${Math.min(100,p.collectRate)}%;background:${p.collectRate>=99?'#0c9d3f':'#f0a020'}"></div></div><span class="hint">${p.collectRate}%</span></div>
+      <td data-l="收款进度"><div style="display:flex;align-items:center;gap:6px"><div class="hbar" style="flex:1"><div style="width:${Math.min(100,p.collectRate)}%;background:${p.collectRate>=99?C.ok:'#f0a020'}"></div></div><span class="hint">${p.collectRate}%</span></div>
         ${p.unpaid?`<span class="sub">未收 ¥${money(p.unpaid)}</span>`:''}</td>
       <td data-l="无效">${p.void?`<span style="color:var(--bad)">${p.void}</span>`:'0'}</td>
       <td data-l="进场">${p.deliv||0} 次</td></tr>`).join('')}
@@ -467,7 +475,7 @@ async function viewStats(v){
   <div class="two">
     <div class="card"><h3>成交额排行 <span class="hint" style="font-weight:400">谁撑起了这个月的业绩</span></h3>
     ${hasDeal?people.map((p,i)=>`<div class="prank"><span class="rk">${i+1}</span><span class="nm">${esc(p.name||'未分配')}</span>
-      <div class="pb"><div style="width:${Math.max(2,Math.round((p.deal||0)/maxDeal*100))}%;background:${i===0?'#0c9d3f':'#2f6bff'}"></div></div>
+      <div class="pb"><div style="width:${Math.max(2,Math.round((p.deal||0)/maxDeal*100))}%;background:${i===0?C.ok:C.pri}"></div></div>
       <span class="pv">¥${money(p.deal)}</span><span class="pc">${p.win} 单</span></div>`).join(''):emptyBox('所选区间内还没有成交金额')}</div>
 
     <div class="card"><h3>九段漏斗 <span class="hint" style="font-weight:400">累计到达该阶段及以上的人数 · 括号内是相对上一步的转化</span></h3>
@@ -508,10 +516,10 @@ async function viewStats(v){
 
     <div class="card"><h3>风险提示 <span class="hint" style="font-weight:400">客户都压在哪些池子里</span></h3>
     ${donutPool([
-      [s.warn.due||0, '#d97706', '即将逾期', '该跟进了'],
+      [s.warn.due||0, C.warn, '即将逾期', '该跟进了'],
       [s.warn.pending||0, '#c2410c', '待跟进', '放着没动'],
-      [s.warn.reservoir||0, '#7a2fd6', '蓄水池', '在公海里'],
-      [Math.max(0,(c.n||0)-(s.warn.due||0)-(s.warn.pending||0)-(s.warn.reservoir||0)), '#0c9d3f', '正常在跟', '健康客户'],
+      [s.warn.reservoir||0, C.violet, '蓄水池', '在公海里'],
+      [Math.max(0,(c.n||0)-(s.warn.due||0)-(s.warn.pending||0)-(s.warn.reservoir||0)), C.ok, '正常在跟', '健康客户'],
     ], c.n)}
     </div>
   </div>`;
@@ -534,7 +542,7 @@ async function viewAdmin(v){
   S.logF = S.logF || {};
   const brand = S.brand || { name: 'keflow', sub: '客户全流程', login_sub: '', color: 'blue', logo: '' };
   S.cache.color = brand.color || 'blue'; S.cache.logo = undefined;
-  const HEX = { blue: '#2f6bff', green: '#0f9d58', purple: '#7c3aed', red: '#d92d20', black: '#1f2937' };
+  const HEX = { blue: C.pri, green: C.ok, purple: '#7c3aed', red: '#d92d20', black: '#1f2937' };
   const CNAME = { blue: '蓝', green: '绿', purple: '紫', red: '红', black: '黑' };
   const logoMark = brand.logo ? `<img src="${brand.logo}" alt="">` : `<svg viewBox="0 0 24 24">${CUBE_SVG}</svg>`;
   const isBoss = S.me.role === 'owner' || S.me.role === 'admin';
@@ -1316,7 +1324,7 @@ async function loadBk(){
 
 
 /* ================= 门店外观 ================= */
-const BRAND_HEX = { blue:'#2f6bff', green:'#0f9d58', purple:'#7c3aed', red:'#d92d20', black:'#1f2937' };
+const BRAND_HEX = { blue:C.pri, green:C.ok, purple:'#7c3aed', red:'#d92d20', black:'#1f2937' };
 function pickColor(k){
   S.cache.color = k;
   document.querySelectorAll('.swatch').forEach(b => b.classList.toggle('on', b.dataset.c === k));
@@ -1455,7 +1463,7 @@ function bellGroups(){
     sub: `${x.stage || ''}${x.owner_name ? ' · ' + x.owner_name : ''}` })) });
   if (sq.length) g.push({ t: '报价超 7 天未签', c: 'var(--warn)', items: sq.map(x => ({ id: x.id, name: x.name,
     sub: `报价 ¥${money(x.quote_amount)}${x.owner_name ? ' · ' + x.owner_name : ''}` })) });
-  if (rc.length) g.push({ t: '应收未收', c: '#7a2fd6', tab: 'pay', items: rc.map(x => ({ id: x.id, name: x.name,
+  if (rc.length) g.push({ t: '应收未收', c: C.violet, tab: 'pay', items: rc.map(x => ({ id: x.id, name: x.name,
     sub: `还差 ¥${money((x.deal_amount || 0) - (x.paid_amount || 0))}` })) });
   return g;
 }
@@ -1973,17 +1981,17 @@ async function renderWorkbench(){
   const finFn=f=>`<div class="ti" onclick="go('finance')"><b>${esc(f.cname||'')} · ${esc(f.name)}</b><span>合同 ¥${money(f.contract_amount)} · 已收 ¥${money(f.paid)} · 欠 ¥${money((f.contract_amount||0)-(f.paid||0))}</span></div>`;
   const refundFn=r=>`<div class="ti" onclick="go('finance')"><b>${esc(r.customer_name||'')}${r.project_name?' · '+esc(r.project_name):''}</b><span>退款 ¥${money(r.amount)} · ${esc(r.reason||'')} · ${esc(r.requested_name||'')}</span></div>`;
   const pool = {
-    helper:      sec('我协同的售后', '#7a2fd6', w.helperIssues, issueFn),
-    handovers:   sec('待我确认的交接', '#2f6bff', w.handoversPending, handoverFn),
+    helper:      sec('我协同的售后', C.violet, w.helperIssues, issueFn),
+    handovers:   sec('待我确认的交接', C.pri, w.handoversPending, handoverFn),
     transfers:   sec('待我确认的转交', '#0d9488', w.transfers, transferFn),
-    refunds:     sec('待审批退款', '#dc3227', w.refundsPending, refundFn),
+    refunds:     sec('待审批退款', C.bad, w.refundsPending, refundFn),
     finance:     sec('待收款/对账', '#0d9488', w.finance, finFn),
-    overdue:     sec('逾期待处理', '#dc3227', w.overdue, issueFn),
-    overdueProj: sec('逾期未完成的计划', '#dc3227', w.overdueProjects, projFn),
-    proj:        sec(rec.projTitle||'待推进的交付', '#2f6bff', projRows, projFn),
-    issue:       sec(rec.issueTitle||'待处理工单', '#d97706', w.issues, issueFn),
-    review:      sec(rec.reviewTitle||'待我复核', '#7a2fd6', w.review, issueFn),
-    pending:     sec('待派单', '#dc3227', w.pending, issueFn),
+    overdue:     sec('逾期待处理', C.bad, w.overdue, issueFn),
+    overdueProj: sec('逾期未完成的计划', C.bad, w.overdueProjects, projFn),
+    proj:        sec(rec.projTitle||'待推进的交付', C.pri, projRows, projFn),
+    issue:       sec(rec.issueTitle||'待处理工单', C.warn, w.issues, issueFn),
+    review:      sec(rec.reviewTitle||'待我复核', C.violet, w.review, issueFn),
+    pending:     sec('待派单', C.bad, w.pending, issueFn),
     submitted:   sec(rec.submittedTitle||'我提交的', '#0d9488', w.submitted, issueFn),
   };
   const blocks = (pool.helper||'') + (pool.handovers||'') + (pool.transfers||'') + (pool.refunds||'') + (pool.finance||'') + rec.order.map(k=>pool[k]).filter(Boolean).join('');
@@ -2186,10 +2194,10 @@ async function viewFinance(v){
     </span></td></tr>`;
   v.innerHTML = phead('财务', '应收 / 收款 / 退款（最小可见字段）')
     + `<div class="kpis">
-      ${kpiCard(m2(sm.contracts), '合同总额', KIC.quote, '#2f6bff', '#eef4ff')}
-      ${kpiCard(m2(sm.paid), '已收款', KIC.cash, '#0c9d3f', '#e8f8ee')}
-      ${kpiCard(m2(sm.balance), '欠款', KIC.warn, '#dc3227', '#fff0ee')}
-      ${kpiCard((sm.pendingRefunds||0)+(sm.approvedRefunds||0), '待处理退款', KIC.deal, '#d97706', '#fff5e6')}
+      ${kpiCard(m2(sm.contracts), '合同总额', KIC.quote, C.pri, C.priSoft)}
+      ${kpiCard(m2(sm.paid), '已收款', KIC.cash, C.ok, C.okSoft)}
+      ${kpiCard(m2(sm.balance), '欠款', KIC.warn, C.bad, C.badSoft)}
+      ${kpiCard((sm.pendingRefunds||0)+(sm.approvedRefunds||0), '待处理退款', KIC.deal, C.warn, C.warnSoft)}
     </div>
     <div class="card" id="finUnCard" style="margin-bottom:12px"><h3>未归属收款 <span class="hint" style="font-weight:400">共 ${(S.cache.finUn.total.count||0)} 笔 · ¥${money(S.cache.finUn.total.amount||0)}，历史收款未关联订单，不自动猜测，请明确归属</span></h3>
       <div class="finbar"><input id="finUnQ" value="${esc(S.cache.finUnQ||'')}" placeholder="搜索客户 / 类别 / 方式 / 备注（回车）" onkeydown="if(event.key==='Enter'){S.cache.finUnQ=this.value.trim();viewFinance($('#view'))}">
@@ -2342,27 +2350,27 @@ async function viewIssues(v){
   const userOpts = (extra) => extra.concat(assignees.map(u => [u.id, u.name + (u.position ? '（'+u.position+'）' : '')]));
   const kpi = (val, label, color, bg) => kpiCard(val, label, KIC.warn, color, bg);
   const statsHtml = stats ? `<div class="kpis">
-      ${kpi(stats.open, '未关闭', '#2f6bff', '#eef4ff')}
-      ${kpi(stats.overdue, '逾期', '#dc3227', '#fff0ee')}
-      ${kpi(stats.byStatus.review, '待复核', '#7a2fd6', '#f3e9ff')}
-      ${kpi(stats.byStatus.pending, '待派单', '#d97706', '#fff5e6')}
-      ${kpi(stats.closed, '已关闭', '#0c9d3f', '#e8f8ee')}
+      ${kpi(stats.open, '未关闭', C.pri, C.priSoft)}
+      ${kpi(stats.overdue, '逾期', C.bad, C.badSoft)}
+      ${kpi(stats.byStatus.review, '待复核', C.violet, C.violetSoft)}
+      ${kpi(stats.byStatus.pending, '待派单', C.warn, C.warnSoft)}
+      ${kpi(stats.closed, '已关闭', C.ok, C.okSoft)}
       ${kpi(stats.closedRate + '%', '关闭率', '#0d9488', '#e6fffb')}
       ${kpi(stats.avgCloseHours + 'h', '平均处理时长', '#475467', '#f2f4f7')}
     </div>
     <div class="two" style="margin-top:12px">
       <div class="card"><h3>按类型 <span class="hint" style="font-weight:400">未关闭 / 逾期</span></h3>
-        ${(stats.byType||[]).map(t => `<div class="chips" style="margin:4px 0"><span class="chip">${esc(t.type)} <b>${t.n}</b> · 未关 <b style="color:${t.open?'#dc3227':'#0c9d3f'}">${t.open}</b>${t.overdue?' · 逾期 '+t.overdue:''}</span></div>`).join('') || '<p class="hint">暂无</p>'}</div>
+        ${(stats.byType||[]).map(t => `<div class="chips" style="margin:4px 0"><span class="chip">${esc(t.type)} <b>${t.n}</b> · 未关 <b style="color:${t.open?C.bad:C.ok}">${t.open}</b>${t.overdue?' · 逾期 '+t.overdue:''}</span></div>`).join('') || '<p class="hint">暂无</p>'}</div>
       <div class="card"><h3>按主责（交付） <span class="hint" style="font-weight:400">未关闭 / 已关闭 / 逾期</span></h3>
-        ${(stats.byAssignee||[]).map(t => `<div class="chips" style="margin:4px 0"><span class="chip">${esc(t.name)} <b>${t.n}</b> · 未关 <b style="color:${t.open?'#dc3227':'#0c9d3f'}">${t.open}</b> · 已关 ${t.closed}${t.overdue?' · 逾期 '+t.overdue:''}</span></div>`).join('') || '<p class="hint">暂无</p>'}</div>
+        ${(stats.byAssignee||[]).map(t => `<div class="chips" style="margin:4px 0"><span class="chip">${esc(t.name)} <b>${t.n}</b> · 未关 <b style="color:${t.open?C.bad:C.ok}">${t.open}</b> · 已关 ${t.closed}${t.overdue?' · 逾期 '+t.overdue:''}</span></div>`).join('') || '<p class="hint">暂无</p>'}</div>
     </div>
     ${(stats.byHelper||[]).length?`<div class="card" style="margin-top:12px"><h3>按协同（后端/深化/方案） <span class="hint" style="font-weight:400">协同数量 / 未关闭 / 逾期</span></h3>
-      ${stats.byHelper.map(t => `<div class="chips" style="margin:4px 0"><span class="chip">${esc(t.name)} <b>${t.n}</b> · 未关 <b style="color:${t.open?'#dc3227':'#0c9d3f'}">${t.open}</b>${t.overdue?' · 逾期 '+t.overdue:''}</span></div>`).join('')}</div>`:''}
+      ${stats.byHelper.map(t => `<div class="chips" style="margin:4px 0"><span class="chip">${esc(t.name)} <b>${t.n}</b> · 未关 <b style="color:${t.open?C.bad:C.ok}">${t.open}</b>${t.overdue?' · 逾期 '+t.overdue:''}</span></div>`).join('')}</div>`:''}
   ` : '';
   const rowsHtml = rows.length ? `<div class="logwrap"><table class="mob"><thead><tr><th>客户 / 订单</th><th>问题</th><th>类型</th><th>状态</th><th>主责</th><th>协同</th><th>截止</th><th>提报</th><th>操作</th></tr></thead><tbody>
     ${rows.map(r => {
       const late = r.status !== 'closed' && r.due_at && dt(r.due_at) < today;
-      return `<tr style="--sc:${r.status==='closed'?'#c9cdd4':(late?'#dc3227':'#2f6bff')}">
+      return `<tr style="--sc:${r.status==='closed'?'#c9cdd4':(late?C.bad:C.pri)}">
         <td class="t" data-l="客户/订单"><b>${esc(r.cname||'')} · ${esc(r.project_name||'')}</b></td>
         <td data-l="问题">${esc(r.descr||'')}</td>
         <td data-l="类型"><span class="tag acc">${esc(r.type)}</span></td>

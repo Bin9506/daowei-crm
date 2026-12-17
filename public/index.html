@@ -24,6 +24,7 @@
   --c-warn:#F59E0B; --c-warn-soft:#FFF6E5;
   --c-bad:#DC2626; --c-bad-soft:#FEEEEE;
   --c-info:#0284C7; --c-info-soft:#E6F4FB;
+  --c-ok-text:#15803D; --c-warn-text:#B45309; --c-bad-text:#B91C1C; --cat-violet:#7A2FD6; --cat-violet-soft:#F3E9FF;
   --nav-w:224px; --nav-w-c:64px; --top-h:60px; --pad:24px; --gap:16px;
   --r:12px; --r-sm:8px; --r-lg:14px;
   --fs-title:23px; --fs-module:15px; --fs-body:14px; --fs-aux:12.5px; --fs-kpi:28px; --row-h:46px;
@@ -200,8 +201,8 @@ main.wide{max-width:none}
 .card h3{font-size:13.5px;font-weight:600;color:var(--fg);margin:0 0 14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;letter-spacing:.1px}
 .card h3 .hint{font-weight:400}
 .hint{color:var(--mut);font-size:var(--fs-aux)}
-.err{background:var(--bad-soft);border:1px solid #f5cdc8;color:#b3231a;padding:9px 12px;border-radius:8px;margin:10px 0;font-size:13px}
-.ok{background:var(--ok-soft);border:1px solid #b9e5c8;color:#08692c;padding:9px 12px;border-radius:8px;margin:10px 0;font-size:13px}
+.err{background:var(--c-bad-soft);border:1px solid #F5CDC8;color:var(--c-bad-text);padding:9px 12px;border-radius:8px;margin:10px 0;font-size:13px}
+.ok{background:var(--c-ok-soft);border:1px solid #B9E5C8;color:var(--c-ok-text);padding:9px 12px;border-radius:8px;margin:10px 0;font-size:13px}
 .empty{padding:28px 12px;text-align:center;color:#a2a8b4;font-size:12.5px}
 .empty svg{width:38px;height:38px;margin:0 auto 8px;stroke:#d9dde4;fill:none;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
 .hide{display:none!important}
@@ -254,16 +255,16 @@ td{font-variant-numeric:tabular-nums}
 /* ---------- 标签 ---------- */
 .tag{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:6px;font-size:11.5px;line-height:1;
   background:#f1f2f5;color:var(--fg2);white-space:nowrap;font-weight:500}
-.tag.s1{background:var(--acc-soft);color:#1f57e6}
-.tag.s2{background:var(--warn-soft);color:#a85a00}
-.tag.s3{background:var(--ok-soft);color:#0a7c31}
-.tag.s4{background:#f3e9ff;color:#7a2fd6}
+.tag.s1{background:var(--c-primary-soft);color:var(--c-primary-h)}
+.tag.s2{background:var(--c-warn-soft);color:var(--c-warn-text)}
+.tag.s3{background:var(--c-ok-soft);color:var(--c-ok-text)}
+.tag.s4{background:var(--cat-violet-soft);color:var(--cat-violet)}
 .tag.p1{background:#f1f2f5;color:#667085}
 .tag.p2{background:#dcf5f0;color:#0a7a70}
 .tag.p3{background:#e3ecff;color:#2453c9}
 .tag.p4{background:#ffe6d5;color:#a3410a}
 .tag.p5{background:#f0e4ff;color:#6a2cc4}
-.tag.p6{background:#0c9d3f;color:#fff;font-weight:600}
+.tag.p6{background:var(--c-ok);color:#fff;font-weight:600}
 .tag.p7{background:#ffeec2;color:#875400}
 .tag.p8{background:#ffdfea;color:#ab0f55}
 .tag.p9{background:#111827;color:#fff;font-weight:600}
@@ -312,7 +313,7 @@ td{font-variant-numeric:tabular-nums}
 .row>*{flex:1 1 150px;min-width:0}
 .row.wide>*{flex:1 1 100%}
 .row .btncell{flex:0 0 auto;display:flex;gap:8px}
-.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}
 .filters>*{min-width:0}
 
 /* ---------- 分段控件 / 筛选条 ---------- */
@@ -328,7 +329,7 @@ td{font-variant-numeric:tabular-nums}
 /* 手机上「自定义」三个字占地方，隐掉给日期框腾空间：390/360 宽两个日期框能并排一行且日期不被切 */
 @media(max-width:640px){.rangebar .rb-k{display:none}.rangebar{gap:6px}}
 /* 自定义区间生效时给日期框一点强调（预设按钮此时全不高亮） */
-.rangebar.on input[type=date]{border-color:var(--acc);box-shadow:0 0 0 3px rgba(47,107,255,.10)}
+.rangebar.on input[type=date]{border-color:var(--acc);box-shadow:0 0 0 3px rgba(var(--acc-rgb),.10)}
 .delta{display:inline-flex;align-items:center;height:20px;margin-left:6px;font-size:11.5px;font-weight:600;
   padding:0 7px;border-radius:20px;font-variant-numeric:tabular-nums}
 .delta.up{color:#0a7c31;background:var(--ok-soft)}
@@ -455,7 +456,7 @@ td{font-variant-numeric:tabular-nums}
   margin:0 auto;box-shadow:var(--sh-lg);animation:pop .18s ease}
 @keyframes pop{from{opacity:0;transform:translateY(8px) scale(.995)}to{opacity:1;transform:none}}
 #modal h3{font-size:16px;font-weight:700;letter-spacing:-.2px}
-#modal .mhead{position:sticky;top:-1px;z-index:3;background:#fff;padding:2px 0 10px}
+#modal .mhead{position:sticky;top:-1px;z-index:3;background:var(--c-card);padding:2px 0 10px}
 .avlg{width:46px;height:46px;border-radius:12px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;
   background:linear-gradient(140deg,var(--acc-g1),var(--acc-g2) 65%,var(--acc-g3));color:#fff;font-size:19px;font-weight:700;
   box-shadow:0 2px 8px color-mix(in srgb,var(--acc) 26%,transparent),inset 0 1px 0 rgba(255,255,255,.22)}
@@ -473,7 +474,7 @@ td{font-variant-numeric:tabular-nums}
   font-size:13px;font-weight:500;border-bottom:2px solid transparent;margin-bottom:-1px;box-shadow:none;flex:0 0 auto}
 .ctabs button:hover{color:var(--fg);background:transparent}
 .ctabs button.on{color:var(--acc);font-weight:600;border-bottom-color:var(--acc)}
-.ctabs button i{font-style:normal;font-size:11px;color:#a2a8b4;margin-left:4px;font-weight:500}
+.ctabs button i{font-style:normal;font-size:11px;color:var(--c-muted);margin-left:4px;font-weight:500}
 .ctabs button.on i{color:var(--acc);opacity:.7}
 .tl-item{padding:12px 0;border-bottom:1px solid var(--line2)}
 .tl-item:first-child{padding-top:2px}
@@ -732,8 +733,8 @@ td{font-variant-numeric:tabular-nums}
 .prow .l2{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:7px;font-size:12px;color:var(--mut)}
 .prow .nx{margin-top:8px;font-size:12.5px;color:var(--fg)}
 .prow .nx span{color:var(--mut)}
-.tag.risk{background:#fee4e2;color:#b42318}
-.tag.ok{background:var(--ok-soft);color:#0a7c31}
+.tag.risk{background:var(--c-bad-soft);color:var(--c-bad-text)}
+.tag.ok{background:var(--c-ok-soft);color:var(--c-ok-text)}
 .tag.acc{background:var(--acc-soft);color:var(--acc-h)}
 
 /* ==== OrbynAdmin-style light admin UI ==== */
@@ -795,6 +796,21 @@ body.side-collapsed .sfoot{flex-direction:column}
 .loading i{width:18px;height:18px;border:2px solid var(--c-line);border-top-color:var(--c-primary);border-radius:50%;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .empty{color:var(--c-muted)} .empty svg{stroke:var(--c-line)}
+/* 平板横屏：侧栏自动收成图标栏；手机顶栏收紧，搜索框留出宽度 */
+@media (min-width:901px) and (max-width:1180px){
+  #side{width:var(--nav-w-c);flex-basis:var(--nav-w-c);padding:16px 8px 10px}
+  #side .sbrand b,#side .sbrand span,.navsec,#nav button span,#who span{display:none}
+  #nav button{justify-content:center;padding:0}
+  .sbrand{justify-content:center}
+  .sfoot{flex-direction:column}
+  .side-toggle{display:none}
+}
+@media(max-width:640px){
+  #top{gap:4px;padding:0 10px}
+  #top .bell{width:32px}
+  .tsearch input{padding-left:28px}
+}
+@media(max-width:480px){ .mbrand{display:none} }
 </style>
 </head>
 <body>
