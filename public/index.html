@@ -315,6 +315,11 @@ td{font-variant-numeric:tabular-nums}
 .row .btncell{flex:0 0 auto;display:flex;gap:8px}
 .filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}
 .filters>*{min-width:0}
+/* 客户列表：常用筛选下拉 + 列选择 */
+.lf-sel{width:auto;max-width:230px;flex:0 1 auto;height:32px;font-size:12.5px;padding-left:10px}
+.colpick{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 14px;margin-top:4px}
+.colpick .ck{display:flex;align-items:center;gap:8px;margin:0;font-size:13px;font-weight:400;color:var(--fg);cursor:pointer}
+.colpick .ck input{width:16px;height:16px;padding:0;margin:0;flex:0 0 auto;accent-color:var(--acc)}
 
 /* ---------- 分段控件 / 筛选条 ---------- */
 .seg{display:inline-flex;flex-wrap:wrap;gap:2px;background:#f1f2f5;padding:3px;border-radius:10px}
@@ -567,6 +572,7 @@ td{font-variant-numeric:tabular-nums}
   .filters{grid-template-columns:1fr 1fr;gap:8px}
   .pool-name{display:inline-flex;align-items:center;min-height:34px;padding:0 2px}
   .filters>*:first-child{grid-column:1/-1}
+  .lf-sel{height:42px;font-size:16px;max-width:100%}
   .todo-grid{grid-template-columns:1fr;gap:10px}
   .kv{grid-template-columns:repeat(2,1fr);gap:12px}
   .btncell{flex:1 1 100%}
