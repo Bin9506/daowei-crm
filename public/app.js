@@ -2593,7 +2593,30 @@ async function saveClosePrep(id){
 }
 
 /* ================= 财务 ================= */
+const FIN_TABS = [['overview','总览'],['receivables','应收账款'],['recon','收款对账'],['refunds','退款报表']];
+function finTabsHtml(active){
+  return `<div class="ctabs" style="margin:0 0 16px;flex-wrap:wrap">${FIN_TABS.map(([k,n]) => `<button class="${active===k?'on':''}" onclick="S.cache.finTab='${k}';viewFinance($('#view'))">${n}</button>`).join('')}</div>`;
+}
+function finHead(active){ return phead('财务', '应收 / 收款 / 退款（最小可见字段）') + finTabsHtml(active); }
+function finMonthRange(){
+  const n = new Date(), p = x => String(x).padStart(2, '0');
+  const y = n.getFullYear(), m = n.getMonth();
+  return { from: `${y}-${p(m+1)}-01`, to: `${y}-${p(m+1)}-${p(new Date(y, m+1, 0).getDate())}` };
+}
+function finRangeBar(key){
+  const f = S.cache[key] || {};
+  return `<div class="rangebar${(f.from||f.to)?' on':''}" style="margin:0 0 12px">
+    <span class="rb-k">区间</span>
+    <input type="date" value="${esc(f.from||'')}" onchange="S.cache.${key}.from=this.value;viewFinance($('#view'))"> 至
+    <input type="date" value="${esc(f.to||'')}" onchange="S.cache.${key}.to=this.value;viewFinance($('#view'))">
+    ${(f.from||f.to)?`<button class="sm ghost" onclick="S.cache.${key}.from='';S.cache.${key}.to='';viewFinance($('#view'))">清除</button>`:''}
+  </div>`;
+}
 async function viewFinance(v){
+  const tab = FIN_TABS.some(([k]) => k === S.cache.finTab) ? S.cache.finTab : 'overview';
+  if (tab === 'receivables') return viewFinReceivables(v);
+  if (tab === 'recon') return viewFinRecon(v);
+  if (tab === 'refunds') return viewFinRefunds(v);
   v.innerHTML = loadingBox();
   let d; try{ d = await api('/finance/overview' + (S.cache.finUnQ ? ('?un_q=' + encodeURIComponent(S.cache.finUnQ)) : '')); }catch(e){ v.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   S.cache.finUn = { rows: d.unassigned || [], total: d.unassigned_total || { count: (d.unassigned || []).length, amount: 0 } };
@@ -2621,7 +2644,7 @@ async function viewFinance(v){
       ${r.status==='pending'&&canApprove?`<button class="sm pri" onclick="finRefundAct(${r.id},'approve')">批准</button><button class="sm danger" onclick="finRefundAct(${r.id},'reject')">拒绝</button>`:''}
       ${r.status==='approved'&&(canApprove||canReq)?`<button class="sm pri" onclick="finRefundAct(${r.id},'execute')">执行退款</button>`:''}
     </span></td></tr>`;
-  v.innerHTML = phead('财务', '应收 / 收款 / 退款（最小可见字段）')
+  v.innerHTML = finHead('overview')
     + `<div class="kpis">
       ${kpiCard(m2(sm.contracts), '合同总额', KIC.quote, C.pri, C.priSoft)}
       ${kpiCard(m2(sm.paid), '已收款', KIC.cash, C.ok, C.okSoft)}
@@ -2638,6 +2661,108 @@ async function viewFinance(v){
       <div class="logwrap"><table class="mob"><thead><tr><th>客户/订单</th><th>金额</th><th>原因</th><th>状态</th><th>操作</th></tr></thead><tbody>${d.refunds.map(rfRow).join('')}</tbody></table></div></div>`:''}
     <div class="card"><h3>订单应收 <span class="hint" style="font-weight:400">${(d.projects||[]).length} 单</span></h3>
       ${(d.projects||[]).length?`<div class="logwrap"><table class="mob"><thead><tr><th>客户/订单</th><th>合同额</th><th>已收</th><th>欠款</th><th>操作</th></tr></thead><tbody>${d.projects.map(projRow).join('')}</tbody></table></div>`:emptyBox('还没有交付项目')}
+    </div>`;
+}
+/* 应收账款：合同额 / 已收 / 未收 / 逾期额 + 账龄，支持只看逾期与负责人筛选 */
+async function viewFinReceivables(v){
+  v.innerHTML = loadingBox();
+  const f = S.cache.finAr = S.cache.finAr || { overdue: 0, owner: 0 };
+  const qs = new URLSearchParams();
+  if (f.overdue) qs.set('overdue_only', '1');
+  if (f.owner) qs.set('owner_id', f.owner);
+  let d, owners = [];
+  try {
+    d = await api('/finance/receivables' + (qs.toString() ? '?' + qs.toString() : ''));
+    owners = (await api('/owners').catch(() => ({ rows: [] }))).rows || [];
+  } catch(e){ v.innerHTML = finHead('receivables') + `<div class="err">${esc(e.message)}</div>`; return; }
+  const t = d.totals || { contract_amount: 0, paid: 0, unpaid: 0, overdue_amount: 0 };
+  const rows = d.rows || [];
+  const m2 = n => '¥' + money(n || 0);
+  const AGING = { '未约定': 'p1', '0-30': 'p3', '31-60': 's2', '61-90': 'p4', '90+': 'risk' };
+  const rowHtml = r => `<tr style="--sc:#2f6bff">
+    <td class="t" data-l="客户 / 项目"><b>${esc(r.customer_name)} · ${esc(r.project_name)}</b><span class="sub">${esc(r.customer_code||'')}${r.stage?' · '+esc(r.stage):''}${r.base_date?' · 基准日 '+esc(r.base_date)+'（'+esc(r.base_source||'')+'）':''}</span></td>
+    <td data-l="合同额">${m2(r.contract_amount)}</td>
+    <td data-l="已收">${m2(r.paid)}</td>
+    <td data-l="未收"><b style="${r.unpaid>0?'color:var(--bad)':''}">${m2(r.unpaid)}</b></td>
+    <td data-l="账龄"><span class="tag ${AGING[r.aging]||'p1'}">${esc(r.aging||'未约定')}</span></td>
+    <td data-l="逾期天数">${r.overdue_days>0?`<span style="color:var(--bad)"><b>${r.overdue_days}</b> 天</span>`:'—'}</td>
+    <td data-l="负责人">${esc(r.owner_name||'—')}</td>
+  </tr>`;
+  v.innerHTML = finHead('receivables')
+    + `<div class="finbar" style="margin-bottom:12px">
+      <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:12.5px;color:var(--fg2);white-space:nowrap"><input type="checkbox" ${f.overdue?'checked':''} onchange="S.cache.finAr.overdue=this.checked?1:0;viewFinance($('#view'))" style="flex:0 0 auto;width:16px;height:16px;min-width:0;margin:0;accent-color:var(--acc)">只看逾期</label>
+      <select style="flex:0 1 200px;max-width:220px" onchange="S.cache.finAr.owner=Number(this.value)||0;viewFinance($('#view'))"><option value="0">全部负责人</option>${owners.map(o=>`<option value="${o.id}"${Number(f.owner)===Number(o.id)?' selected':''}>${esc(o.name)}</option>`).join('')}</select>
+      <span class="hint" style="margin-left:auto">${rows.length} 个项目</span>
+    </div>
+    <div class="kpis">
+      ${kpiCard(m2(t.contract_amount), '合同额', KIC.quote, C.pri, C.priSoft)}
+      ${kpiCard(m2(t.paid), '已收', KIC.cash, C.ok, C.okSoft)}
+      ${kpiCard(m2(t.unpaid), '未收', KIC.warn, C.warn, C.warnSoft)}
+      ${kpiCard(m2(t.overdue_amount), '逾期额', KIC.warn, C.bad, C.badSoft)}
+    </div>
+    <div class="card"><h3>应收账款 <span class="hint" style="font-weight:400">账龄自验收 / 安装 / 到期基准日起算</span></h3>
+      ${rows.length?`<div class="logwrap"><table class="mob"><thead><tr><th>客户 / 项目</th><th>合同额</th><th>已收</th><th>未收</th><th>账龄</th><th>逾期天数</th><th>负责人</th></tr></thead><tbody>${rows.map(rowHtml).join('')}</tbody></table></div>`:emptyBox('当前筛选下没有应收记录')}
+    </div>`;
+}
+/* 收款对账：区间收款合计 vs 客户累计已收，只列不一致客户 */
+async function viewFinRecon(v){
+  v.innerHTML = loadingBox();
+  const f = S.cache.finRc = S.cache.finRc || finMonthRange();
+  const qs = new URLSearchParams();
+  if (f.from) qs.set('from', f.from);
+  if (f.to) qs.set('to', f.to);
+  let d; try{ d = await api('/finance/reconciliation' + (qs.toString() ? '?' + qs.toString() : '')); }catch(e){ v.innerHTML = finHead('recon') + `<div class="err">${esc(e.message)}</div>`; return; }
+  const rows = d.rows || [], t = d.totals || { count: 0, pay_sum: 0, paid_amount: 0, diff: 0 };
+  const m2 = n => '¥' + money(n || 0);
+  const diffHtml = n => `<b style="color:${n>0?'var(--bad)':(n<0?'var(--ok)':'var(--fg)')}">${n>0?'+':''}${m2(n)}</b>`;
+  const rowHtml = r => `<tr style="--sc:#0ea5e9">
+    <td class="t" data-l="客户"><b>${esc(r.customer_name)}</b><span class="sub">${esc(r.customer_code||'')}</span></td>
+    <td data-l="区间收款合计">${m2(r.pay_sum)}</td>
+    <td data-l="客户累计已收">${m2(r.paid_amount)}</td>
+    <td data-l="差额">${diffHtml(r.diff)}</td>
+  </tr>`;
+  v.innerHTML = finHead('recon') + finRangeBar('finRc')
+    + `<div class="card"><h3>收款对账 <span class="hint" style="font-weight:400">区间内收款合计 vs 客户累计已收，仅列出不一致客户</span></h3>
+      <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;color:var(--mut);margin:0 0 10px">
+        <span>客户 <b style="color:var(--fg)">${t.count||0}</b></span>
+        <span>区间收款合计 <b style="color:var(--fg)">${m2(t.pay_sum)}</b></span>
+        <span>累计已收 <b style="color:var(--fg)">${m2(t.paid_amount)}</b></span>
+        <span>差额 ${diffHtml(t.diff)}</span>
+      </div>
+      ${rows.length?`<div class="logwrap"><table class="mob"><thead><tr><th>客户</th><th>区间收款合计</th><th>客户累计已收</th><th>差额</th></tr></thead><tbody>${rows.map(rowHtml).join('')}</tbody></table></div>`:emptyBox('区间内全部一致')}
+    </div>`;
+}
+/* 退款报表：状态合计小卡 + 区间退款明细 */
+async function viewFinRefunds(v){
+  v.innerHTML = loadingBox();
+  const f = S.cache.finRf = S.cache.finRf || finMonthRange();
+  const qs = new URLSearchParams();
+  if (f.from) qs.set('from', f.from);
+  if (f.to) qs.set('to', f.to);
+  let d; try{ d = await api('/finance/refunds' + (qs.toString() ? '?' + qs.toString() : '')); }catch(e){ v.innerHTML = finHead('refunds') + `<div class="err">${esc(e.message)}</div>`; return; }
+  const rows = d.rows || [], bs = d.by_status || {};
+  const m2 = n => '¥' + money(n || 0);
+  const stCard = (st, label, ic, color, bg) => { const b = bs[st] || { count: 0, amount: 0 }; return kpiCard(String(b.count||0), `${label} · ${m2(b.amount)}`, ic, color, bg); };
+  const RF = { pending: ['待审批','s2'], approved: ['已批准','ok'], rejected: ['已驳回','risk'], executed: ['已执行','acc'], cancelled: ['已取消','p1'] };
+  const rowHtml = r => {
+    const st = RF[r.status] || [r.status||'—', 'p1'];
+    return `<tr style="--sc:#7a2fd6">
+    <td class="t" data-l="客户 / 订单"><b>${esc(r.customer_name||'')}${r.project_name?' · '+esc(r.project_name):''}</b></td>
+    <td data-l="金额">${m2(r.amount)}</td>
+    <td data-l="原因">${esc(r.reason||'—')}</td>
+    <td data-l="状态"><span class="tag ${st[1]}">${esc(st[0])}</span></td>
+    <td data-l="申请人 / 时间">${esc(r.requested_name||'—')}<span class="sub">${esc(dt(r.requested_at||r.created_at))}</span></td>
+    <td data-l="审批人 / 备注">${r.approved_name?esc(r.approved_name):'—'}${r.approve_note?`<span class="sub">${esc(r.approve_note)}</span>`:''}</td>
+  </tr>`; };
+  v.innerHTML = finHead('refunds') + finRangeBar('finRf')
+    + `<div class="kpis">
+      ${stCard('pending', '待审批', KIC.warn, C.warn, C.warnSoft)}
+      ${stCard('approved', '已批准', KIC.deal, C.ok, C.okSoft)}
+      ${stCard('rejected', '已驳回', KIC.warn, C.bad, C.badSoft)}
+      ${stCard('executed', '已执行', KIC.cash, C.pri, C.priSoft)}
+    </div>
+    <div class="card"><h3>退款记录 <span class="hint" style="font-weight:400">共 ${rows.length} 笔 · ¥${money((d.totals||{}).amount||0)}</span></h3>
+      ${rows.length?`<div class="logwrap"><table class="mob"><thead><tr><th>客户 / 订单</th><th>金额</th><th>原因</th><th>状态</th><th>申请人 / 时间</th><th>审批人 / 备注</th></tr></thead><tbody>${rows.map(rowHtml).join('')}</tbody></table></div>`:emptyBox('所选区间内没有退款记录')}
     </div>`;
 }
 function finUnTableHtml(){
