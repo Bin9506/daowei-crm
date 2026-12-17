@@ -45,6 +45,7 @@ import { projectRoutes, ROLE_PRESETS, DEFAULT_WORKFLOW } from "./projects.js";
 import { issueRoutes } from "./issues.js";
 import { messageRoutes } from "./messaging.js";
 import { hrRoutes } from "./hr.js";
+import { afterAssignDesign } from "./design_link.js";
 import { transferRoutes } from "./transfers.js";
 import { financeRoutes } from "./finance.js";
 import { contractRoutes } from "./contracts.js";
@@ -785,7 +786,7 @@ async function api(req, env, url) {
     const sc = scope(me);
     if (sc.sql) { const ok = await one(env, `SELECT 1 x FROM customers c WHERE c.id=? AND ${sc.sql.replace(/^\s*AND\s+/i, "")}`, id, ...sc.args); if (!ok) return bad("只能为自己名下的客户指派", 403); }
     const b = await body();
-    const sets = [], args = [], changed = [];
+    const sets = [], args = [], changed = [], changes = [];
     let errMsg = "";
     const pick = async (key, label) => {
       if (b[key] === undefined) return;
@@ -800,6 +801,7 @@ async function api(req, env, url) {
       const oldName = c[key] ? ((await one(env, "SELECT name FROM users WHERE id=?", c[key])) || {}).name || "未知" : "未指派";
       const newName = v ? ((await one(env, "SELECT name FROM users WHERE id=?", v)) || {}).name || "未知" : "未指派";
       sets.push(`${key}=?`); args.push(v); changed.push(`${label}：${oldName} → ${newName}`);
+      changes.push({ key, from: c[key] || null, to: v });
     };
     await pick("scheme_user_id", "方案负责人");
     if (errMsg) return bad(errMsg);
@@ -809,6 +811,13 @@ async function api(req, env, url) {
     sets.push("updated_at=?"); args.push(nowCN(), id);
     await run(env, `UPDATE customers SET ${sets.join(",")} WHERE id=?`, ...args);
     await audit(env, me, "customer", id, "assign_design", c.name, "", changed.join("；"));
+    // 联动：首次指派建设计任务 + 发消息；改派转交未完成任务（feat/v10-linkage）
+    try {
+      const link = await afterAssignDesign({ all: (sql, ...a) => all(env, sql, ...a), one: (sql, ...a) => one(env, sql, ...a), run: (sql, ...a) => run(env, sql, ...a) },
+        { me, customer: c, changes, now: nowCN() });
+      if (link && (link.created?.length || link.transferred?.length))
+        await audit(env, me, "customer", id, "design_link", c.name, "", `建任务 ${link.created.length} 条，转交 ${link.transferred.length} 条`);
+    } catch (e) { /* 联动失败不影响指派本身 */ }
     return json({ ok: true, changed: changed.length, log: changed });
   }
 
