@@ -284,8 +284,101 @@ async function viewBoard(v){
   v.innerHTML=h;
 }
 
+/* ---------- 客户列表：常用筛选 / 自定义列（localStorage 按账号隔离） ---------- */
+const LIST_COLS = ['小区/户型','渠道','阶段','方案','深化','意向','负责人','报价','下次跟进'];
+const LS_FILTERS = () => 'kf_filters_' + ((S.me && S.me.id) || '');
+const LS_COLS = () => 'kf_cols_' + ((S.me && S.me.id) || '');
+function savedFilters(){
+  try{ const a = JSON.parse(localStorage.getItem(LS_FILTERS()) || '[]'); return Array.isArray(a) ? a.filter(x => x && x.name) : []; }
+  catch(e){ return []; }
+}
+function writeSavedFilters(list){ try{ localStorage.setItem(LS_FILTERS(), JSON.stringify(list)); }catch(e){} }
+function savedFilterOptions(cur){
+  return '<option value="">常用筛选…</option>' + savedFilters().map((x,i)=>
+    `<option value="${i}" ${x.name===cur?'selected':''}>${esc(x.name)}</option>`).join('');
+}
+function syncSavedFilterBar(){
+  const s = $('#lfSaved'), b = $('#lfDelBtn');
+  if(s) s.innerHTML = savedFilterOptions(S.cache.listFilterName || '');
+  if(b) b.disabled = !s || !s.value;
+}
+function openSaveFilter(){
+  const d = new Date(), p = n => String(n).padStart(2,'0');
+  const def = `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  openModal(`<div class="mhead"><h3>保存常用筛选</h3></div>
+  <label>名称</label><input id="sfName" value="${esc(def)}" onkeydown="if(event.key==='Enter')saveFilterGo()">
+  <p class="hint" style="margin:6px 0 0">保存当前的筛选与排序条件，之后可从「常用筛选」下拉一键套用。</p>
+  <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="saveFilterGo()">保存</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
+  const el = $('#sfName'); if(el){ el.focus(); el.select(); }
+}
+function saveFilterGo(){
+  const el = $('#sfName'), name = ((el && el.value) || '').trim();
+  if(!name){ toast('请填写筛选名称', 'warn'); return; }
+  const list = savedFilters();
+  const i = list.findIndex(x => x.name === name);
+  const item = { name, filter: JSON.parse(JSON.stringify(S.cache.listFilter || {})) };
+  if(i >= 0) list[i] = item; else list.push(item);
+  writeSavedFilters(list);
+  S.cache.listFilterName = name;
+  closeModal();
+  toast(i >= 0 ? '已覆盖「'+name+'」' : '已保存「'+name+'」', 'ok');
+  syncSavedFilterBar();
+}
+function applySavedFilter(v){
+  const it = v === '' ? null : savedFilters()[Number(v)];
+  if(!it){ syncSavedFilterBar(); return; }
+  S.cache.listFilter = JSON.parse(JSON.stringify(it.filter || {}));
+  S.cache.listFilterName = it.name;
+  if(S.tab === 'list') viewList($('#view'));
+}
+function delSavedFilter(){
+  const s = $('#lfSaved'), v = s ? s.value : '';
+  const list = savedFilters(), it = list[Number(v)];
+  if(!v || !it){ toast('请先选择要删除的常用筛选', 'warn'); return; }
+  const name = it.name;
+  list.splice(Number(v), 1);
+  writeSavedFilters(list);
+  if(S.cache.listFilterName === name) S.cache.listFilterName = '';
+  syncSavedFilterBar();
+  toast('已删除「'+name+'」', 'ok');
+}
+function hiddenCols(){
+  try{
+    const a = JSON.parse(localStorage.getItem(LS_COLS()) || '[]');
+    return Array.isArray(a) ? a.filter(x => LIST_COLS.includes(x)) : [];
+  }catch(e){ return []; }
+}
+function writeHiddenCols(list){ try{ localStorage.setItem(LS_COLS(), JSON.stringify(list)); }catch(e){} }
+function applyColVis(){
+  const t = document.querySelector('#listBody table'); if(!t) return;
+  const h = hiddenCols();
+  t.querySelectorAll('th[data-l],td[data-l]').forEach(el=>{
+    el.style.display = h.includes(el.getAttribute('data-l')) ? 'none' : '';
+  });
+}
+function openColPicker(){
+  const h = hiddenCols();
+  openModal(`<div class="mhead"><h3>自定义显示列</h3></div>
+  <div class="colpick">${LIST_COLS.map((c,i)=>`<label class="ck"><input type="checkbox" ${h.includes(c)?'':'checked'} onchange="toggleCol(${i},this.checked)"><span>${esc(c)}</span></label>`).join('')}</div>
+  <p class="hint" style="margin:8px 0 0">取消勾选即隐藏该列，改动立即生效并自动保存；「客户」列始终显示。</p>
+  <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="closeModal()">完成</button></div>`);
+}
+function toggleCol(i,on){
+  const c = LIST_COLS[i]; if(!c) return;
+  let h = hiddenCols();
+  if(on) h = h.filter(x => x !== c);
+  else if(!h.includes(c)) h.push(c);
+  writeHiddenCols(h);
+  applyColVis();
+}
+
 async function viewList(v){
   const f = S.cache.listFilter || (S.cache.listFilter={});
+  // 当前筛选与已套用的常用筛选不一致时（如全局搜索改了条件），下拉不再冒充该筛选
+  if(S.cache.listFilterName){
+    const it = savedFilters().find(x => x.name === S.cache.listFilterName);
+    if(!it || JSON.stringify(it.filter||{}) !== JSON.stringify(f)) S.cache.listFilterName = '';
+  }
   const qs = new URLSearchParams(Object.entries(f).filter(([,x])=>x)).toString();
   v.innerHTML=phead('客户', null, viewSwitch('list')) + `<div class="card">
     <div class="filters">
@@ -299,6 +392,10 @@ async function viewList(v){
       </select>
     </div>
     <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <select id="lfSaved" class="lf-sel" title="常用筛选" onchange="applySavedFilter(this.value)">${savedFilterOptions(S.cache.listFilterName || '')}</select>
+      <button class="sm ghost" id="lfDelBtn" title="删除选中的常用筛选" onclick="delSavedFilter()" ${savedFilters().some(x=>x.name===S.cache.listFilterName)?'':'disabled'}>✕</button>
+      <button class="sm" onclick="openSaveFilter()">保存筛选</button>
+      <button class="sm" onclick="openColPicker()">列</button>
       <button class="sm" onclick="exportCsv()">导出 CSV</button>
       ${hasPerm('cust.create')?`<button class="sm" onclick="askImport()">批量导入</button>`:''}
       <button class="sm ghost" onclick="resetFilter()">清空筛选</button>
@@ -310,7 +407,7 @@ async function viewList(v){
   $('#listBody').innerHTML = `<h3><b style="color:var(--fg)">${rows.length}</b> 个客户
     <span style="color:var(--line);margin:0 4px">|</span>报价 <b style="color:var(--fg)">¥${money(r.sum.quote)}</b>
     <span style="color:var(--line);margin:0 4px">|</span>已收 <b style="color:var(--acc)">¥${money(r.sum.paid)}</b></h3>
-  <table class="mob"><thead><tr><th>客户</th><th>小区/户型</th><th>渠道</th><th>阶段</th><th>方案</th><th>深化</th><th>意向</th><th>负责人</th><th>报价</th><th>下次跟进</th></tr></thead><tbody>
+  <table class="mob"><thead><tr><th>客户</th>${LIST_COLS.map(c=>`<th data-l="${c}">${c}</th>`).join('')}</tr></thead><tbody>
   ${rows.map(c=>{const od=c.next_follow_at&&dt(c.next_follow_at)<new Date().toISOString().slice(0,10);
     return `<tr onclick="openCust(${c.id})" style="--sc:${stageHex(c.stage)};cursor:pointer">
     <td class="t" data-l="客户"><b>${esc(c.name)}</b>
@@ -328,8 +425,9 @@ async function viewList(v){
     <td class="hm" data-l="下次跟进" ${od?'style="color:var(--bad);font-weight:600"':''}>${c.next_follow_at?(od?'逾期 ':'')+dt(c.next_follow_at):'—'}</td></tr>`;}).join('')}
   </tbody></table>
   ${rows.length?'':emptyBox('没有符合条件的客户')}`;
+  applyColVis();
 }
-function resetFilter(){ S.cache.listFilter = {}; if(S.tab==='list') viewList($('#view')); }
+function resetFilter(){ S.cache.listFilter = {}; S.cache.listFilterName = ''; if(S.tab==='list') viewList($('#view')); }
 
 async function viewWarn(v){
   v.innerHTML=loadingBox();
@@ -854,6 +952,7 @@ body = custProjCard(c) + `
 
 function setF(k, val){
   S.cache.listFilter = S.cache.listFilter || {};
+  S.cache.listFilterName = '';
   S.cache.listFilter[k] = val;
   clearTimeout(window.__ft);
   window.__ft = setTimeout(()=>{ if(S.tab==='list') viewList($('#view')); }, 250);
