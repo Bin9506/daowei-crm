@@ -4,6 +4,7 @@
 //   - users.role 保留为主角色（兼容旧逻辑）；user_roles 存多角色；auth() 取并集
 //   - 岗位 position 只是档案文本（多个用逗号分隔），不与系统角色强绑定
 import { buildTransferScope } from "./transfers.js";
+import { parseScopeUserIds, dataScopeOf } from "./scope.js";
 const q = (DB, sql, ...a) => DB.prepare(sql).bind(...a);
 const b64ToBuf = (b64) => { const s = atob(b64); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
 const bufToB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
@@ -42,10 +43,26 @@ export async function hrRoutes(ctx) {
     }) });
   }
 
+  /* 数据范围字段（编辑员工 / 开通账号共用）：data_scope = self | team | dept | users
+   * users（指定人员）时 scope_user_ids 必须是非空数组、元素都是存在的用户 id；其它取值清空指定人员，回到角色权限决定 */
+  const scopeFields = async (b) => {
+    if (b.data_scope === undefined && b.scope_user_ids === undefined) return null;
+    const ds = String(b.data_scope === undefined ? "users" : b.data_scope);
+    if (!["self", "team", "dept", "users"].includes(ds)) return { error: "数据范围取值不对" };
+    if (ds !== "users") return { sets: ["scope_user_ids=NULL"], args: [], value: ds };
+    const raw = b.scope_user_ids;
+    if (!Array.isArray(raw)) return { error: "指定人员必须是数组" };
+    if (!raw.length) return { error: "指定人员范围至少选择一人" };
+    const ids = [...new Set(raw.map(Number))];
+    if (ids.some((x) => !Number.isInteger(x) || x <= 0)) return { error: "指定人员 id 不合法" };
+    for (const id of ids) if (!(await q(DB, "SELECT 1 x FROM users WHERE id=?", id).first())) return { error: `指定人员不存在：${id}` };
+    return { sets: ["scope_user_ids=?"], args: [JSON.stringify(ids)], value: "users:" + ids.join(",") };
+  };
+
   /* 员工列表（管理页） */
   if (p === "/employees" && m === "GET") {
     if (!can(me, "user.manage")) return bad("当前角色没有「人员管理」权限", 403);
-    const rows = (await q(DB, `SELECT e.*, u.username, u.role, u.active user_active, (u.pass_hash IS NOT NULL) has_account,
+    const rows = (await q(DB, `SELECT e.*, u.username, u.role, u.active user_active, u.scope_user_ids, (u.pass_hash IS NOT NULL) has_account,
         mgr.name manager_name,
         (SELECT COUNT(*) FROM customers c WHERE c.owner_id=e.user_id AND c.deleted_at IS NULL) cust_n,
         (SELECT COUNT(*) FROM projects p WHERE (p.owner_id=e.user_id OR p.assignee_id=e.user_id) AND p.status='active') proj_n,
@@ -55,7 +72,15 @@ export async function hrRoutes(ctx) {
     const allRoles = (await q(DB, "SELECT user_id,role_key FROM user_roles").all()).results || [];
     const byUser = {};
     for (const r of allRoles) (byUser[r.user_id] = byUser[r.user_id] || []).push(r.role_key);
-    return json({ rows: rows.map(r => ({ ...r, has_account: !!r.has_account, roles: [...new Set([...(byUser[r.user_id] || []), ...(r.role ? [r.role] : [])])] })) });
+    const rolesMap = await loadRoles(env);
+    // 每个账号生效的数据范围：按其全部角色的权限（owner / admin 恒为全店）+ 指定人员字段推导
+    const keysOf = (r) => [...new Set([...(byUser[r.user_id] || []), ...(r.role ? [r.role] : [])])];
+    const permOf = (keys, k) => keys.some(rk => rk === "owner" || rk === "admin" || !!(rolesMap[rk] && rolesMap[rk].perms && rolesMap[rk].perms[k]));
+    return json({ rows: rows.map(r => {
+      const scope_user_ids = parseScopeUserIds(r.scope_user_ids), rkeys = keysOf(r);
+      return { ...r, scope_user_ids, has_account: !!r.has_account, roles: rkeys,
+        data_scope: dataScopeOf({ perms: { "cust.view_all": permOf(rkeys, "cust.view_all"), "data.view_team": permOf(rkeys, "data.view_team"), "data.view_dept": permOf(rkeys, "data.view_dept") }, scope_user_ids }) };
+    }) });
   }
 
   /* 新建员工（先建档；自动建未开通账号壳） */
@@ -101,6 +126,9 @@ export async function hrRoutes(ctx) {
     }
     const s = (k, col, max) => { if (b[k] !== undefined) { sets.push(col + "=?"); args.push(String(b[k] ?? "").trim().slice(0, max) || null); } };
     s("department", "department", 40); s("position", "position", 100); s("phone", "phone", 30); s("note", "note", 300); s("hire_date", "hire_date", 10);
+    const sf = await scopeFields(b);
+    if (sf && sf.error) return bad(sf.error);
+    if (sf && !e.user_id) return bad("员工缺少关联账号，不能设置数据范围");
     if (b.manager_id !== undefined) {
       const mgr = Number(b.manager_id) || 0;
       if (mgr === e.id) return bad("直属负责人不能是自己");
@@ -114,11 +142,14 @@ export async function hrRoutes(ctx) {
       if (b.status === "resigned") { sets.push("leave_date=?"); args.push(String(b.leave_date || "").slice(0, 10) || nowCN().slice(0, 10)); }
       if (b.status === "active") { sets.push("leave_date=?"); args.push(null); }
     }
-    if (!sets.length) return bad("没有要修改的内容");
-    sets.push("updated_at=?"); args.push(nowCN());
-    await q(DB, `UPDATE employees SET ${sets.join(",")} WHERE id=?`, ...args, e.id).run();
+    if (!sets.length && !sf) return bad("没有要修改的内容");
+    if (sets.length) {
+      sets.push("updated_at=?"); args.push(nowCN());
+      await q(DB, `UPDATE employees SET ${sets.join(",")} WHERE id=?`, ...args, e.id).run();
+    }
     if (e.user_id) {
       if (b.name !== undefined) await q(DB, "UPDATE users SET name=? WHERE id=?", String(b.name).trim().slice(0, 40), e.user_id).run();
+      if (sf) await q(DB, `UPDATE users SET ${sf.sets.join(",")} WHERE id=?`, ...sf.args, e.user_id).run();
       if (statusChanged) {
         const active = statusChanged === "active" ? 1 : 0;
         await q(DB, "UPDATE users SET active=? WHERE id=?", active, e.user_id).run();
@@ -127,6 +158,7 @@ export async function hrRoutes(ctx) {
     }
     await audit(env, me, "employee", e.id, statusChanged ? "status" : "edit", e.name,
       statusChanged || (b.name !== undefined ? String(b.name).trim() : e.name), statusChanged || "");
+    if (sf) await audit(env, me, "user", e.user_id, "data_scope", "", sf.value, "");
     let pending = null;
     if (statusChanged && statusChanged !== "active" && e.user_id) {
       try { const sc = await buildTransferScope(env, e.user_id);
@@ -165,6 +197,10 @@ export async function hrRoutes(ctx) {
     } else if (b.password) {
       if (String(b.password).length < 6) return bad("密码至少 6 位");
     }
+    // 数据范围（指定人员 / 团队 / 部门 / 仅本人）：与角色同在 users 表，校验通过后一并写入
+    const sf = await scopeFields(b);
+    if (sf && sf.error) return bad(sf.error);
+    if (sf) { sets.push(...sf.sets); args.push(...sf.args); }
     // 校验全部通过后再构建写入语句
 if (roleKeys) { sets.push("role=?"); args.push(roleKeys[0] || ""); }
     if (!hasAccount) {
@@ -185,6 +221,7 @@ if (roleKeys) { sets.push("role=?"); args.push(roleKeys[0] || ""); }
     if (b.password || !hasAccount) stmts.push(DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(u.id));
     await DB.batch(stmts);
     if (roleKeys) await audit(env, me, "user", u.id, "roles", "", roleKeys.join(","), "");
+    if (sf) await audit(env, me, "user", u.id, "data_scope", "", sf.value, "");
     if (!hasAccount) await audit(env, me, "user", u.id, "account_open", "", String(b.username || "").trim(), "");
     else if (b.password) await audit(env, me, "user", u.id, "password", "", "", "");
     return json({ ok: true });

@@ -1,6 +1,7 @@
 // 设计中心模块：量房记录 / 设计任务 / 方案版本（规划 10.1、10.2）
 // 方案文件先走现有 /upload 接口拿到 key，这里只保存 key，不处理文件本体。
 import { isActiveEmployee } from "./projects.js";
+import { scopeSqlFor, scopeUserIds } from "./scope.js";
 
 const VISIT_STATUS = ["planned", "done", "cancelled"];
 const TASK_STATUS = ["todo", "accepted", "in_progress", "revision", "confirm_pending", "confirmed", "done"];
@@ -9,13 +10,16 @@ const canSeeAll = (me, can) => can(me, "project.view_all") || can(me, "cust.view
 const canEdit = (me, can) => can(me, "cust.edit") || can(me, "project.create");
 
 // 非全店权限时的可见范围：自己负责/创建，或自己客户、参与项目（负责人/创建人/问题单参与人/交接接收人）
-const TASK_SCOPE = `(t.designer_id=? OR t.created_by=? OR c.owner_id=? OR p.owner_id=? OR p.assignee_id=? OR p.created_by=?
+/* own = 客户负责人按共用数据范围（仅本人 / 指定人员 / 团队 / 部门，见 src/scope.js）的 SQL 片段；其余条件仍是本人参与 */
+const TASK_SCOPE = (own) => `(t.designer_id=? OR t.created_by=? OR ${own} OR p.owner_id=? OR p.assignee_id=? OR p.created_by=?
   OR EXISTS(SELECT 1 FROM issues i WHERE i.project_id=t.project_id AND (i.assignee_id=? OR i.helper_id=? OR i.created_by=?))
   OR EXISTS(SELECT 1 FROM project_handovers h WHERE h.project_id=t.project_id AND h.to_user_id=?))`;
-const VISIT_SCOPE = `(v.measurer_id=? OR v.created_by=? OR c.owner_id=? OR p.owner_id=? OR p.assignee_id=? OR p.created_by=?
+const VISIT_SCOPE = (own) => `(v.measurer_id=? OR v.created_by=? OR ${own} OR p.owner_id=? OR p.assignee_id=? OR p.created_by=?
   OR EXISTS(SELECT 1 FROM issues i WHERE i.project_id=v.project_id AND (i.assignee_id=? OR i.helper_id=? OR i.created_by=?))
   OR EXISTS(SELECT 1 FROM project_handovers h WHERE h.project_id=v.project_id AND h.to_user_id=?))`;
-const scopeArgs = (me) => [me.id, me.id, me.id, me.id, me.id, me.id, me.id, me.id, me.id, me.id];
+const scopeOf = (me) => scopeSqlFor(me, { col: "c.owner_id" });
+const scopeArgs = (me) => { const sc = scopeOf(me); return [me.id, me.id, ...sc.args, me.id, me.id, me.id, me.id, me.id, me.id, me.id]; };
+const ownCustomer = (me, cowner) => (scopeUserIds(me) || [me.id]).includes(Number(cowner));
 
 async function isProjectParticipant(env, projectId, meId) {
   if (!projectId) return false;
@@ -31,7 +35,7 @@ async function loadTask(env, me, id, can) {
     WHERE t.id=?`).bind(id).first();
   if (!t) return null;
   if (canSeeAll(me, can)) return t;
-  const own = t.designer_id === me.id || t.created_by === me.id || t.cowner === me.id ||
+  const own = t.designer_id === me.id || t.created_by === me.id || ownCustomer(me, t.cowner) ||
     t.powner === me.id || t.passignee === me.id || t.pcreated === me.id;
   return (own || (await isProjectParticipant(env, t.project_id, me.id))) ? t : null;
 }
@@ -42,7 +46,7 @@ async function loadVisit(env, me, id, can) {
     WHERE v.id=?`).bind(id).first();
   if (!v) return null;
   if (canSeeAll(me, can)) return v;
-  const own = v.measurer_id === me.id || v.created_by === me.id || v.cowner === me.id ||
+  const own = v.measurer_id === me.id || v.created_by === me.id || ownCustomer(me, v.cowner) ||
     v.powner === me.id || v.passignee === me.id || v.pcreated === me.id;
   return (own || (await isProjectParticipant(env, v.project_id, me.id))) ? v : null;
 }
@@ -54,7 +58,7 @@ export async function designRoutes(ctx) {
   /* ---------- 量房记录 ---------- */
   if (p === "/measure-visits" && m === "GET") {
     const where = ["1=1"], args = [];
-    if (!canSeeAll(me, can)) { where.push(VISIT_SCOPE); args.push(...scopeArgs(me)); }
+    if (!canSeeAll(me, can)) { where.push(VISIT_SCOPE(scopeOf(me).sql)); args.push(...scopeArgs(me)); }
     const cid = Number(url.searchParams.get("customer_id")) || 0;
     const pid = Number(url.searchParams.get("project_id")) || 0;
     const st = String(url.searchParams.get("status") || "").trim();
@@ -127,7 +131,7 @@ export async function designRoutes(ctx) {
   /* ---------- 设计任务 ---------- */
   if (p === "/design-tasks" && m === "GET") {
     const where = ["1=1"], args = [];
-    if (!canSeeAll(me, can)) { where.push(TASK_SCOPE); args.push(...scopeArgs(me)); }
+    if (!canSeeAll(me, can)) { where.push(TASK_SCOPE(scopeOf(me).sql)); args.push(...scopeArgs(me)); }
     const cid = Number(url.searchParams.get("customer_id")) || 0;
     const pid = Number(url.searchParams.get("project_id")) || 0;
     const did = Number(url.searchParams.get("designer_id")) || 0;

@@ -1,12 +1,23 @@
 // 财务模块：最小字段应收/收款视图 + 收款归属订单 + 合同金额 + 退款申请/审批/执行
 // 权限：finance.view 看应收/流水；finance.refund 发起退款；finance.approve 审批退款；deal.pay 登记收款
 import { notify, usersByRole } from "./messaging.js";
+import { scopeSqlFor } from "./scope.js";
 
 export async function financeRoutes(ctx) {
   const { env, url, p, m, me, body, can, bad, json, audit, nowCN } = ctx;
   const DB = env.DB;
   const q = (sql, ...a) => DB.prepare(sql).bind(...a);
   const canView = () => can(me, "finance.view") || can(me, "finance.approve") || can(me, "finance.refund");
+  /* 金额字段权限：没有 cust.see_amount 时，接口里的金额字段一律为 null（计数、状态、日期不受影响） */
+  const seeAmt = can(me, "cust.see_amount");
+  const MONEY = ["amount", "contract_amount", "paid", "unpaid", "balance", "pay_sum", "paid_amount", "diff", "overdue_amount"];
+  const maskMoney = (o, keys = MONEY) => { if (seeAmt || !o || typeof o !== "object") return o; const r = { ...o }; for (const k of keys) if (k in r) r[k] = null; return r; };
+  /* 项目范围：无 project.view_all 时只看自己负责 / 参与的项目，或客户负责人在自己数据范围内（本人 / 指定人员 / 团队 / 部门，见 src/scope.js）的项目 */
+  const projScope = () => {
+    if (can(me, "project.view_all")) return null;
+    const sc = scopeSqlFor(me, { col: "c.owner_id" });
+    return { sql: `(p.owner_id=? OR p.assignee_id=? OR p.created_by=?${sc.sql ? " OR " + sc.sql : ""})`, args: [me.id, me.id, me.id, ...sc.args] };
+  };
 
   /* 财务总览：项目合同/已收/欠款 + 未归属收款 + 退款申请 */
   if (p === "/finance/overview" && m === "GET") {
@@ -40,7 +51,9 @@ export async function financeRoutes(ctx) {
       pendingRefunds: refunds.filter(r => r.status === 'pending').length,
       approvedRefunds: refunds.filter(r => r.status === 'approved').length,
     };
-    return json({ projects, unassigned, unassigned_total: { count: Number(unCount.n || 0), amount: Number(unCount.amt || 0) }, un_page: unPage, un_limit: unLimit, un_q: unQ, refunds, summary });
+    return json({ projects: projects.map(r => maskMoney(r)), unassigned: unassigned.map(r => maskMoney(r)),
+      unassigned_total: maskMoney({ count: Number(unCount.n || 0), amount: Number(unCount.amt || 0) }), un_page: unPage, un_limit: unLimit, un_q: unQ,
+      refunds: refunds.map(r => maskMoney(r)), summary: maskMoney(summary, [...MONEY, "contracts"]) });
   }
 
   /* 某订单/客户的收款流水（最小字段） */
@@ -54,14 +67,14 @@ export async function financeRoutes(ctx) {
         c.name customer_name, p.name project_name
       FROM payments pay JOIN customers c ON c.id=pay.customer_id LEFT JOIN projects p ON p.id=pay.project_id
       WHERE 1=1${w} ORDER BY pay.id DESC LIMIT 300`, ...args).all()).results || [];
-    return json({ rows });
+    return json({ rows: rows.map(r => maskMoney(r)) });
   }
 
   /* 应收账款：按项目列出合同额/已收/未收/约定基准日/逾期/账龄（finance.view；无 project.view_all 只看自己负责或参与的项目） */
   if (p === "/finance/receivables" && m === "GET") {
     if (!can(me, "finance.view")) return bad("当前角色没有财务查看权限", 403);
     const where = ["1=1"], args = [];
-    if (!can(me, "project.view_all")) { where.push("(p.owner_id=? OR p.assignee_id=? OR p.created_by=? OR c.owner_id=?)"); args.push(me.id, me.id, me.id, me.id); }
+    { const ps = projScope(); if (ps) { where.push(ps.sql); args.push(...ps.args); } }
     const ownerId = Number(url.searchParams.get("owner_id")) || 0;
     if (ownerId) { where.push("p.owner_id=?"); args.push(ownerId); }
     const raw = (await q(`SELECT p.id project_id,p.name project_name,p.status,p.stage,
@@ -102,7 +115,7 @@ export async function financeRoutes(ctx) {
       unpaid: t.unpaid + r.unpaid, overdue_amount: t.overdue_amount + r.overdue_amount }),
       { contract_amount: 0, paid: 0, unpaid: 0, overdue_amount: 0 });
     for (const k of Object.keys(totals)) totals[k] = r2(totals[k]);
-    return json({ rows, totals });
+    return json({ rows: rows.map(r => maskMoney(r)), totals: maskMoney(totals) });
   }
 
   /* 对账：区间内 payments 合计 vs customers.paid_amount，逐客户列出不一致 */
@@ -131,7 +144,7 @@ export async function financeRoutes(ctx) {
     const totals = rows.reduce((t, r) => ({ count: t.count + 1, pay_sum: t.pay_sum + r.pay_sum, paid_amount: t.paid_amount + r.paid_amount, diff: t.diff + r.diff }),
       { count: 0, pay_sum: 0, paid_amount: 0, diff: 0 });
     for (const k of ["pay_sum", "paid_amount", "diff"]) totals[k] = r2(totals[k]);
-    return json({ rows, totals });
+    return json({ rows: rows.map(r => maskMoney(r)), totals: maskMoney(totals) });
   }
 
   /* 退款报表：区间内退款申请列表 + 按状态合计 */
@@ -143,7 +156,7 @@ export async function financeRoutes(ctx) {
     if (from && !dateOk(from)) return bad("起始日期格式应为 YYYY-MM-DD");
     if (to && !dateOk(to)) return bad("截止日期格式应为 YYYY-MM-DD");
     const where = ["1=1"], args = [];
-    if (!can(me, "project.view_all")) { where.push("(r.project_id IS NULL OR p.owner_id=? OR p.assignee_id=? OR p.created_by=? OR c.owner_id=?)"); args.push(me.id, me.id, me.id, me.id); }
+    { const ps = projScope(); if (ps) { where.push(`(r.project_id IS NULL OR ${ps.sql})`); args.push(...ps.args); } }
     if (from) { where.push("substr(r.created_at,1,10)>=?"); args.push(from); }
     if (to) { where.push("substr(r.created_at,1,10)<=?"); args.push(to); }
     const raw = (await q(`SELECT r.id,r.customer_id,r.project_id,r.payment_id,r.amount,r.reason,r.status,
@@ -162,7 +175,8 @@ export async function financeRoutes(ctx) {
     for (const st of ["pending", "approved", "rejected", "executed", "cancelled"]) by_status[st] = { count: 0, amount: 0 };
     for (const r of rows) { const b = by_status[r.status] || (by_status[r.status] = { count: 0, amount: 0 }); b.count++; b.amount = r2(b.amount + r.amount); }
     const totals = { count: rows.length, amount: r2(rows.reduce((a, r) => a + r.amount, 0)), by_status };
-    return json({ rows, by_status, totals });
+    const byStatus = Object.fromEntries(Object.entries(by_status).map(([k, v]) => [k, maskMoney(v)]));
+    return json({ rows: rows.map(r => maskMoney(r)), by_status: byStatus, totals: maskMoney({ ...totals, by_status: byStatus }) });
   }
 
   /* 设置订单合同金额 */

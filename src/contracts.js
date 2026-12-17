@@ -1,8 +1,10 @@
 // 合同管理模块：合同台账（客户 / 项目 / 金额 / 签订日期 / 状态 / 销售 / 设计 / 地址 / 交期 / 付款计划）
 // 状态流转：draft 草稿 → active 生效 → changed 变更 / done 完成；任意状态 → cancelled（终态，须填原因）
-// 数据范围：没有 cust.view_all 且没有 project.view_all 的人，只能看自己名下客户或自己参与项目（projects.owner_id/assignee_id）的合同
+// 数据范围：没有 cust.view_all 且没有 project.view_all 的人，只能看自己数据范围内客户（本人 / 指定人员 / 团队 / 部门）或自己参与项目（projects.owner_id/assignee_id）的合同
 // 写权限：cust.edit 或 project.create，且必须是该客户负责人（或有 cust.edit_other / cust.view_all），或参与该项目
 // 金额：只有草稿可改；合同生效后（非 draft）不允许再改金额（如需变更请作废重签）
+import { scopeSqlFor } from "./scope.js";
+
 const STATUS = ["draft", "active", "changed", "done", "cancelled"];
 // 允许的状态流转：cancelled 为终态，不在此表内
 const NEXT_STATUS = {
@@ -19,10 +21,13 @@ export async function contractRoutes(ctx) {
   const { env, url, p, m, me, body, can, bad, json, audit, nowCN, all, one, run } = ctx;
 
   const seeAll = () => can(me, "cust.view_all") || can(me, "project.view_all");
-  // 数据范围 SQL 片段（查询需 JOIN customers c / projects p）
-  const scopeSql = () => (seeAll()
-    ? { sql: "", args: [] }
-    : { sql: "(c.owner_id=? OR p.owner_id=? OR p.assignee_id=?)", args: [me.id, me.id, me.id] });
+  // 数据范围 SQL 片段（查询需 JOIN customers c / projects p）：客户负责人走共用范围（全店 / 指定人员 / 团队 / 部门 / 仅本人，见 src/scope.js），
+  // 自己负责或参与的项目（p.owner_id / p.assignee_id）也能看
+  const scopeSql = () => {
+    if (seeAll()) return { sql: "", args: [] };
+    const sc = scopeSqlFor(me, { col: "c.owner_id" });
+    return { sql: `(p.owner_id=? OR p.assignee_id=? OR ${sc.sql})`, args: [me.id, me.id, ...sc.args] };
+  };
   const canWrite = () => can(me, "cust.edit") || can(me, "project.create");
   // 能否操作这条合同：客户负责人 / 有客户编辑权，或（有 project.create 且）参与该项目
   const canAct = (r) => {

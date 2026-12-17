@@ -2,7 +2,10 @@
 // 一张报价单（quote_sheets）代表一个版本：同一客户 version 从 1 自增；明细（quote_sheet_items）按空间分组。
 // 金额：行小计 = 数量 × 单价 - 行优惠（不落库，读取时计算）；整单合计 = Σ行小计 - 整单优惠。
 // 状态：draft 草稿（可改、可删）→ confirmed 已确认（锁定，只能复制出新版本）；archived 归档。
-// 权限：deal.quote；数据范围与客户一致（cust.view_all / 团队 / 部门 / 仅本人名下）。
+// 权限：deal.quote；数据范围与客户一致（cust.view_all / 指定人员 / 团队 / 部门 / 仅本人名下）。
+// 金额：没有 cust.see_amount 时，列表 / 详情 / 对比 / 导出里的单价、小计、优惠、合计为 null（CSV 留空）。
+import { scopeSqlFor } from "./scope.js";
+
 const STATUS = ["draft", "confirmed", "archived"];
 const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 const num = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
@@ -11,15 +14,8 @@ const subtotal = (it) => r2(num(it.qty) * num(it.unit_price) - num(it.discount))
 const totalOf = (items, discount) => r2(items.reduce((a, it) => a + subtotal(it), 0) - num(discount));
 const itemPub = (it) => ({ ...it, subtotal: subtotal(it) });
 
-/* 数据范围：与客户列表/详情同规则（cust.view_all → 团队 → 部门 → 仅本人） */
-const scopeSql = (me) => {
-  if (me?.perms?.["cust.view_all"]) return { where: "", args: [] };
-  const ids = new Set();
-  if (me?.perms?.["data.view_team"] && Array.isArray(me.team_ids)) for (const id of me.team_ids) if (id) ids.add(id);
-  if (me?.perms?.["data.view_dept"] && Array.isArray(me.dept_ids)) for (const id of me.dept_ids) if (id) ids.add(id);
-  if (ids.size) return { where: `c.owner_id IN (${[...ids].map(() => "?").join(",")})`, args: [...ids] };
-  return { where: "c.owner_id=?", args: [me.id] };
-};
+/* 数据范围：与客户列表/详情同规则（全店 → 指定人员 → 团队 → 部门 → 仅本人），见 src/scope.js */
+const scopeSql = (me) => { const sc = scopeSqlFor(me, { col: "c.owner_id" }); return { where: sc.sql, args: sc.args }; };
 
 /* 明细校验：空间、产品名必填；数字字段非负；sort 缺省按传入顺序 */
 function normItems(raw) {
@@ -58,6 +54,10 @@ const INSERT_ITEM = `INSERT INTO quote_sheet_items(sheet_id,space,sort,name,cate
 export async function quoteSheetRoutes(ctx) {
   const { env, url, p, m, me, body, can, bad, json, audit, nowCN, all, one, run } = ctx;
   const deny = () => bad("当前角色没有「录报价」权限", 403);
+  /* 金额字段权限：没有 cust.see_amount 时，单价 / 小计 / 优惠 / 合计一律为 null（CSV 留空），数量与文字不受影响 */
+  const seeAmt = () => can(me, "cust.see_amount");
+  const maskItem = (it) => (seeAmt() ? it : { ...it, unit_price: null, discount: null, subtotal: null });
+  const maskSheet = (s) => (seeAmt() ? s : { ...s, discount: null, total_amount: null });
 
   const loadSheet = async (id) => {
     const sc = scopeSql(me);
@@ -95,7 +95,7 @@ export async function quoteSheetRoutes(ctx) {
         (SELECT COUNT(*) FROM quote_sheet_items i WHERE i.sheet_id=s.id) item_count
       FROM quote_sheets s JOIN customers c ON c.id=s.customer_id
       WHERE ${where.join(" AND ")} ORDER BY s.id DESC LIMIT 500`, ...args);
-    return json({ rows });
+    return json({ rows: rows.map(maskSheet) });
   }
 
   /* ---------- 新建（V1） ---------- */
@@ -144,7 +144,7 @@ export async function quoteSheetRoutes(ctx) {
     try { await insertItems(id, ni.items, now); }
     catch (e) { await run("DELETE FROM quote_sheets WHERE id=?", id); throw e; }
     await audit(env, me, "quote_sheet", id, "create", c.name, code, `V${version} ${title}`);
-    return json({ ok: true, id, code, version, status: "draft", total_amount: total });
+    return json({ ok: true, id, code, version, status: "draft", total_amount: seeAmt() ? total : null });
   }
 
   let mm;
@@ -174,7 +174,7 @@ export async function quoteSheetRoutes(ctx) {
     try { await insertItems(id, srcItems, now); }
     catch (e) { await run("DELETE FROM quote_sheets WHERE id=?", id); throw e; }
     await audit(env, me, "quote_sheet", id, "copy", src.code, code, `从 V${src.version} 复制为 V${version}`);
-    return json({ ok: true, id, code, version, status: "draft", total_amount: num(src.total_amount) });
+    return json({ ok: true, id, code, version, status: "draft", total_amount: seeAmt() ? num(src.total_amount) : null });
   }
 
   /* ---------- 确认 ---------- */
@@ -205,13 +205,13 @@ export async function quoteSheetRoutes(ctx) {
     const only_a = [], only_b = [], changed = [];
     for (const [k, it] of am) {
       const o = bm.get(k);
-      if (!o) { only_a.push(itemPub(it)); continue; }
+      if (!o) { only_a.push(maskItem(itemPub(it))); continue; }
       if (num(it.qty) !== num(o.qty) || r2(it.unit_price) !== r2(o.unit_price)) {
         changed.push({ space: it.space, name: it.name,
-          a: { qty: num(it.qty), unit_price: r2(it.unit_price) }, b: { qty: num(o.qty), unit_price: r2(o.unit_price) } });
+          a: { qty: num(it.qty), unit_price: seeAmt() ? r2(it.unit_price) : null }, b: { qty: num(o.qty), unit_price: seeAmt() ? r2(o.unit_price) : null } });
       }
     }
-    for (const [k, it] of bm) if (!am.has(k)) only_b.push(itemPub(it));
+    for (const [k, it] of bm) if (!am.has(k)) only_b.push(maskItem(itemPub(it)));
     return json({ a: { id: a.id, code: a.code, version: a.version }, b: { id: b.id, code: b.code, version: b.version }, only_a, only_b, changed });
   }
 
@@ -222,18 +222,19 @@ export async function quoteSheetRoutes(ctx) {
     if (!s) return bad("报价单不存在，或你没有权限查看", 404);
     const items = (await itemsOf(s.id)).filter((it) => str(it.space, 50) && str(it.name, 100));
     const cell = (v) => { const x = v == null ? "" : String(v); return /[",\n\r]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
+    const amt = (v) => (seeAmt() ? v : "");     // 无金额权限：单价 / 小计 / 优惠 / 合计留空
     const head = ["空间", "产品", "分类", "材质", "颜色", "长", "宽", "高", "数量", "单位", "单价", "小计", "优惠", "备注"];
     const lines = [head.map(cell).join(",")];
     let sum = 0, dsum = 0;
     for (const it of items) {
       const st = subtotal(it); sum += st; dsum += num(it.discount);
       lines.push([it.space, it.name, it.category, it.material, it.color, it.length, it.width, it.height,
-        it.qty, it.unit, r2(it.unit_price), st, r2(it.discount), it.note].map(cell).join(","));
+        it.qty, it.unit, amt(r2(it.unit_price)), amt(st), amt(r2(it.discount)), it.note].map(cell).join(","));
     }
     sum = r2(sum); dsum = r2(dsum);
     const total = r2(sum - num(s.discount));
-    lines.push(["合计", "", "", "", "", "", "", "", "", "", "", sum, dsum,
-      num(s.discount) ? `整单优惠 ${r2(s.discount)}，应付 ${total}` : ""].map(cell).join(","));
+    lines.push(["合计", "", "", "", "", "", "", "", "", "", "", amt(sum), amt(dsum),
+      seeAmt() && num(s.discount) ? `整单优惠 ${r2(s.discount)}，应付 ${total}` : ""].map(cell).join(","));
     await audit(env, me, "quote_sheet", s.id, "export", s.code, "", `导出 ${items.length} 行`);
     return new Response("\ufeff" + lines.join("\r\n"), { headers: {
       "content-type": "text/csv; charset=utf-8",
@@ -283,7 +284,7 @@ export async function quoteSheetRoutes(ctx) {
     }
     await env.DB.batch(stmts);
     await audit(env, me, "quote_sheet", s.id, "update", s.code, "", changed.join("；").slice(0, 200));
-    return json({ ok: true, id: s.id, total_amount: total, item_count: cur.length });
+    return json({ ok: true, id: s.id, total_amount: seeAmt() ? total : null, item_count: cur.length });
   }
 
   /* ---------- 删除（仅草稿） ---------- */
@@ -306,7 +307,7 @@ export async function quoteSheetRoutes(ctx) {
     const s = await loadSheet(Number(mm[1]));
     if (!s) return bad("报价单不存在，或你没有权限查看", 404);
     const items = (await itemsOf(s.id)).map(itemPub);
-    return json({ ...s, total_amount: r2(s.total_amount), items });
+    return json(maskSheet({ ...s, total_amount: r2(s.total_amount), items: items.map(maskItem) }));
   }
 
   return null;
