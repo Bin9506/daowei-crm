@@ -102,7 +102,8 @@ const trashCut = (days = TRASH_DAYS) => nowCN().replace(/^(\d{4}-\d{2}-\d{2})/, 
 async function purgeCustomerIds(env, ids) {
   for (const id of ids) {
     const pkeys = await all(env, "SELECT photo_key k FROM deliveries WHERE customer_id=? AND photo_key IS NOT NULL UNION SELECT proof_key k FROM payments WHERE customer_id=? AND proof_key IS NOT NULL", id, id);
-    for (const t of ["quotes", "payments", "followups", "deliveries"]) await run(env, `DELETE FROM ${t} WHERE customer_id=?`, id);
+    const stageLogOn = (await one(env, "SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='customer_stage_logs'"))?.n > 0;
+    for (const t of ["quotes", "payments", "followups", "deliveries", ...(stageLogOn ? ["customer_stage_logs"] : [])]) await run(env, `DELETE FROM ${t} WHERE customer_id=?`, id);
     for (const k of pkeys) await run(env, "DELETE FROM photos WHERE key=?", k.k);
     await run(env, "DELETE FROM photos WHERE cid=?", id);
     await run(env, "DELETE FROM customers WHERE id=?", id);
@@ -330,7 +331,7 @@ async function loadCustomer(env, me, id) {
   if (!c) return null;
   if (isSales(me) && c.owner_id !== me.id) return null;
   const owner = c.owner_id ? await one(env, "SELECT id,name FROM users WHERE id=?", c.owner_id) : null;
-  const [quotes, payments, followups, deliveries, logs, projects] = await Promise.all([
+  const [quotes, payments, followups, deliveries, logs, projects, stageLogs] = await Promise.all([
     all(env, "SELECT * FROM quotes WHERE customer_id=? ORDER BY seq,id", id),
     all(env, "SELECT * FROM payments WHERE customer_id=? ORDER BY pay_date,id", id),
     all(env, "SELECT f.*,u.name uname FROM followups f LEFT JOIN users u ON u.id=f.user_id WHERE f.customer_id=? ORDER BY f.at DESC,f.id DESC", id),
@@ -338,6 +339,7 @@ async function loadCustomer(env, me, id) {
     all(env, "SELECT * FROM audit WHERE entity='customer' AND entity_id=? ORDER BY id DESC LIMIT 30", id),
     all(env, `SELECT p.id,p.name,p.stage,p.status,p.owner_id,p.assignee_id,p.workflow,o.name owner_name,a.name assignee_name,p.next_step,p.due_date
       FROM projects p LEFT JOIN users o ON o.id=p.owner_id LEFT JOIN users a ON a.id=p.assignee_id WHERE p.customer_id=? ORDER BY p.id DESC`, id),
+    (await stageLogReady(env)) ? all(env, "SELECT * FROM customer_stage_logs WHERE customer_id=? ORDER BY id", id) : [],
   ]);
   // 关联订单：补当前阶段岗位名与责任人头像（前端直接展示）
   let wf = null;
@@ -353,7 +355,28 @@ async function loadCustomer(env, me, id) {
     stage_name: stageRoleName(p, p.stage),
     current_name: p.assignee_name || p.owner_name || null,
   }));
-  return { ...c, owner_name: owner?.name || null, quotes, payments, followups, deliveries, audit: logs, projects: projectsOut };
+  return { ...c, owner_name: owner?.name || null, quotes, payments, followups, deliveries, audit: logs, projects: projectsOut, stage_logs: stageLogs };
+}
+
+/* 客户阶段起止（customer_stage_logs）：进入阶段记开始时间，离开时补结束时间。表不存在则静默跳过 */
+let STAGE_LOG_OK = null;
+async function stageLogReady(env) {
+  if (STAGE_LOG_OK !== null) return STAGE_LOG_OK;
+  try { STAGE_LOG_OK = (await one(env, "SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='customer_stage_logs'"))?.n > 0; }
+  catch { STAGE_LOG_OK = false; }
+  return STAGE_LOG_OK;
+}
+async function openStageLog(env, customerId, stage, actor, at) {
+  if (!(await stageLogReady(env))) return;
+  const now = at || nowCN();
+  await run(env, "INSERT INTO customer_stage_logs(customer_id,stage,started_at,actor_id,actor_name,created_at) VALUES(?,?,?,?,?,?)",
+    customerId, stage, now, actor?.id || null, actor?.name || "系统", now);
+}
+async function logStageChange(env, customerId, toStage, actor, at) {
+  if (!(await stageLogReady(env))) return;
+  const now = at || nowCN();
+  await run(env, "UPDATE customer_stage_logs SET ended_at=? WHERE customer_id=? AND ended_at IS NULL", now, customerId);
+  await openStageLog(env, customerId, toStage, actor, now);
 }
 
 /* ---------------- 池子流转 ---------------- */
@@ -361,6 +384,11 @@ async function runPools(env, actor) {
   const get = async (k, d) => (await one(env, "SELECT v FROM settings WHERE k=?", k))?.v ?? d;
   const warnDays = Number(await get("pool_days_warn", 6));   // 多少天不跟进 -> 进蓄水池
   const stages = (await get("pool_stages", "新增客户,意向客户,方案报价,定金客户,方案深化")).split(",");
+  const winIdx = STAGES.indexOf("成交客户");
+  const postWins = STAGES.slice(winIdx);
+  const stageLogOn = await stageLogReady(env);
+  const postCut = stageLogOn ? ` AND c.id NOT IN (SELECT customer_id FROM customer_stage_logs WHERE stage IN (${postWins.map(() => "?").join(",")}))` : "";
+  const notPostWins = ` AND c.stage NOT IN (${postWins.map(() => "?").join(",")})`;
   const warnCut = nowCN().replace(/^(\d{4}-\d{2}-\d{2})/, dayCN(warnDays));
   const res = { warned: 0, reclaimed: 0, warnDays };
 
@@ -368,8 +396,8 @@ async function runPools(env, actor) {
   const toPool = await all(env,
     `SELECT c.id,c.name,c.owner_id FROM customers c
      WHERE c.pool='正常' AND c.stage IN (${stages.map(() => "?").join(",")})
-       AND c.deleted_at IS NULL
-       AND COALESCE(c.last_follow_at,c.created_at) <= ?`, ...stages, warnCut);
+       AND c.deleted_at IS NULL${notPostWins}${postCut}
+       AND COALESCE(c.last_follow_at,c.created_at) <= ?`, ...stages, ...postWins, ...postWins, warnCut);
   for (const c of toPool) {
     await run(env, "UPDATE customers SET pool='蓄水池',updated_at=? WHERE id=?", nowCN(), c.id);
     await audit(env, actor, "customer", c.id, "pool", "正常", "蓄水池", `${warnDays}天未跟进自动进蓄水池`);
@@ -377,7 +405,8 @@ async function runPools(env, actor) {
   }
   // ② 旧「待跟进」池里的历史客户：同样按 N 天口径收进蓄水池
   const toPool2 = await all(env,
-    "SELECT id FROM customers WHERE pool='待跟进' AND deleted_at IS NULL AND COALESCE(last_follow_at,created_at) <= ?", warnCut);
+    `SELECT c.id FROM customers c WHERE c.pool='待跟进' AND c.deleted_at IS NULL${notPostWins}${postCut} AND COALESCE(c.last_follow_at,c.created_at) <= ?`,
+    ...postWins, ...postWins, warnCut);
   for (const c of toPool2) {
     await run(env, "UPDATE customers SET pool='蓄水池',updated_at=? WHERE id=?", nowCN(), c.id);
     await audit(env, actor, "customer", c.id, "pool", "待跟进", "蓄水池", `${warnDays}天未跟进自动进蓄水池`);
@@ -506,6 +535,15 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
 
+  /* 负责人列表（在职员工，排除系统 admin），供客户页按负责人筛选、统计个人转化下拉 */
+  if (p === "/owners" && m === "GET") {
+    const rows = await all(env, `SELECT u.id,u.name FROM users u
+      LEFT JOIN employees e ON e.user_id=u.id
+      WHERE COALESCE(e.status,'active')='active' AND u.active=1 AND u.username<>'admin' AND u.deleted_at IS NULL
+      ORDER BY u.id`);
+    return json({ rows });
+  }
+
   /* 客户列表 */
   if (p === "/customers" && m === "GET") {
     const qs = url.searchParams;
@@ -574,6 +612,7 @@ async function api(req, env, url) {
       b.community || "", b.house_type || "", Number(b.area) || 0, b.style || "", b.grade || "", b.measure_at || "", b.decorate_stage || "", b.wechat || "", Number(b.budget) || 0);
     const id = r.meta.last_row_id;
     await run(env, "UPDATE customers SET code=? WHERE id=? AND code IS NULL", "C" + String(id).padStart(4, "0"), id);
+    await openStageLog(env, id, stage, me);
     await audit(env, me, "customer", id, "create", "", stage, "");
     return json({ ok: true, id });
   }
@@ -610,6 +649,7 @@ async function api(req, env, url) {
           String(r.community || "").trim(), String(r.house_type || "").trim(), Number(r.area) || 0, String(r.style || "").trim(), grade, "", "", String(r.wechat || "").trim(), Number(r.budget) || 0);
         const id = res.meta.last_row_id;
         await run(env, "UPDATE customers SET code=? WHERE id=? AND code IS NULL", "C" + String(id).padStart(4, "0"), id);
+        await openStageLog(env, id, stage, me);
         if (pn) seen.add(pn);
         out.ok++;
       } catch (e) {
@@ -660,6 +700,7 @@ async function api(req, env, url) {
       sets.push("stage=?", "stage_rank=?", "max_rank=?");
       args.push(b.stage, rank, Math.max(rank, c.max_rank));
       await audit(env, me, "customer", id, "stage", c.stage, b.stage, b.reason || "");
+      await logStageChange(env, id, b.stage, me);
     }
     if (b.pool && b.pool !== c.pool) {
       if (!POOLS.includes(b.pool)) return bad("池状态不合法");
@@ -826,50 +867,60 @@ async function api(req, env, url) {
     const Y = yr ? mk(yr.from, yr.to) : null;
 
     const B = (sql, ...x) => env.DB.prepare(sql).bind(...x);
+    // 查询清单全部带业务名：结果按名字取（stats.k.xxx），新增/删减查询不会造成下标错位
     const qs1 = [];
-    qs1.push(B(`SELECT stage,COUNT(*) n FROM customers${W.w} AND pool!='无效' GROUP BY stage`, ...W.a));
-    qs1.push(B(`SELECT pool,COUNT(*) n FROM customers${W.w} GROUP BY pool`, ...W.a));
-    qs1.push(B(`SELECT COALESCE(SUM(quote_amount),0) quote,COALESCE(SUM(deal_amount),0) deal,COALESCE(SUM(paid_amount),0) paid,COUNT(*) n FROM customers${W.w}`, ...W.a));
-    qs1.push(B(`SELECT u.name,COUNT(c.id) n,COALESCE(SUM(c.quote_amount),0) quote,COALESCE(SUM(c.deal_amount),0) deal,COALESCE(SUM(c.paid_amount),0) paid
+    const addQ = (k, label, stmt) => { qs1.push(stmt); labels.push([k, label]); };
+    const labels = [];
+    addQ("stage", "客户按阶段分布", B(`SELECT stage,COUNT(*) n FROM customers${W.w} AND pool!='无效' GROUP BY stage`, ...W.a));
+    addQ("pool", "客户按池分布", B(`SELECT pool,COUNT(*) n FROM customers${W.w} GROUP BY pool`, ...W.a));
+    addQ("amount", "本区间金额汇总", B(`SELECT COALESCE(SUM(quote_amount),0) quote,COALESCE(SUM(deal_amount),0) deal,COALESCE(SUM(paid_amount),0) paid,COUNT(*) n,
+      SUM(CASE WHEN grade IN ('A','B','C') THEN 1 ELSE 0 END) intent FROM customers${W.w}`, ...W.a));
+    addQ("byOwner", "按负责人金额", B(`SELECT u.name,COUNT(c.id) n,COALESCE(SUM(c.quote_amount),0) quote,COALESCE(SUM(c.deal_amount),0) deal,COALESCE(SUM(c.paid_amount),0) paid
       FROM customers c LEFT JOIN users u ON u.id=c.owner_id${Wc.w} AND (u.username IS NULL OR u.username<>'admin') GROUP BY c.owner_id ORDER BY deal DESC`, ...W.a));
-    qs1.push(B(`SELECT substr(created_at,1,7) ym,COUNT(*) n,
+    addQ("cohort", "同期群到各段人数", B(`SELECT substr(created_at,1,7) ym,COUNT(*) n,
       SUM(CASE WHEN max_rank>=2 THEN 1 ELSE 0 END) r2, SUM(CASE WHEN max_rank>=3 THEN 1 ELSE 0 END) r3,
       SUM(CASE WHEN max_rank>=4 THEN 1 ELSE 0 END) r4, SUM(CASE WHEN stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) r6
       FROM customers${W.w} AND pool!='无效' GROUP BY ym ORDER BY ym`, ...W.a));
     // 渠道转化：每个渠道 录入数 / 到报价 / 到定金 / 成交 / 成交额 / 转化率
-    qs1.push(B(`SELECT COALESCE(NULLIF(channel,''),'未填') ch,COUNT(*) n,
+    addQ("channels", "渠道转化", B(`SELECT COALESCE(NULLIF(channel,''),'未填') ch,COUNT(*) n,
       SUM(CASE WHEN max_rank>=3 THEN 1 ELSE 0 END) quote, SUM(CASE WHEN max_rank>=4 THEN 1 ELSE 0 END) dep,
       SUM(CASE WHEN stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win, COALESCE(SUM(deal_amount),0) deal
       FROM customers${W.w} AND pool!='无效' GROUP BY ch ORDER BY n DESC`, ...W.a));
-    // 个人转化率：每人 录入/到报价/到定金/到成交/成交额（不含无效 + 含无效，各算一版转化率）
-    qs1.push(B(`SELECT c.owner_id,u.name,COUNT(c.id) n,
+    // 个人转化：每人 录入 / 已跟进 / 到报价 / 到定金 / 成交 / 成交额 / 无效
+    addQ("people", "按负责人转化", B(`SELECT c.owner_id,u.name,COUNT(c.id) n,
+      SUM(CASE WHEN c.grade IN ('A','B','C') THEN 1 ELSE 0 END) intent,
       SUM(CASE WHEN c.stage!='新增客户' THEN 1 ELSE 0 END) touch,
       SUM(CASE WHEN c.max_rank>=3 THEN 1 ELSE 0 END) quote, SUM(CASE WHEN c.max_rank>=4 THEN 1 ELSE 0 END) dep,
       SUM(CASE WHEN c.stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win, COALESCE(SUM(c.deal_amount),0) deal,
       SUM(CASE WHEN c.pool='无效' THEN 1 ELSE 0 END) void
       FROM customers c LEFT JOIN users u ON u.id=c.owner_id${Wc.w} AND (u.username IS NULL OR u.username<>'admin') GROUP BY c.owner_id ORDER BY win DESC, n DESC`, ...W.a));
-    // 交付侧：每人负责客户的已收款 / 未收尾款 / 进场次数
-    qs1.push(B(`SELECT c.owner_id,COALESCE(SUM(c.paid_amount),0) paid,
-      COALESCE(SUM(CASE WHEN c.deal_amount>c.paid_amount THEN c.deal_amount-c.paid_amount ELSE 0 END),0) unpaid
-      FROM customers c LEFT JOIN users u ON u.id=c.owner_id${Wc.w} GROUP BY c.owner_id`, ...W.a));
-    qs1.push(B(`SELECT c.owner_id,COUNT(*) deliv FROM deliveries d JOIN customers c ON c.id=d.customer_id${Wc.w} GROUP BY c.owner_id`, ...W.a));
+    // 交付侧：每人进场次数（旧 deliveries 表口径，保留兼容；project_nodes 口径见 4.1 后续阶段）
+    addQ("deliveries", "按负责人进场次数", B(`SELECT c.owner_id,COUNT(*) deliv FROM deliveries d JOIN customers c ON c.id=d.customer_id${Wc.w} GROUP BY c.owner_id`, ...W.a));
     // 时间趋势（按天或按月，看区间长度）
     const days = from && to ? Math.round((new Date(to) - new Date(from)) / 86400e3) + 1 : 365;
     const g = days <= 62 ? "substr(created_at,1,10)" : "substr(created_at,1,7)";
-    qs1.push(B(`SELECT ${g} k,COUNT(*) n,SUM(CASE WHEN stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win FROM customers${W.w} GROUP BY k ORDER BY k`, ...W.a));
-    if (P) qs1.push(B(`SELECT COALESCE(SUM(deal_amount),0) deal,COUNT(*) n,SUM(CASE WHEN stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win FROM customers${P.w}`, ...P.a));
-    else qs1.push(B("SELECT 0 deal,0 n"));
-    if (Y) qs1.push(B(`SELECT COALESCE(SUM(deal_amount),0) deal,COUNT(*) n,SUM(CASE WHEN stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win FROM customers${Y.w}`, ...Y.a));
-    else qs1.push(B("SELECT 0 deal,0 n"));
+    addQ("trend", "新增/成交趋势", B(`SELECT ${g} k,COUNT(*) n,SUM(CASE WHEN stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win FROM customers${W.w} GROUP BY k ORDER BY k`, ...W.a));
+    if (P) addQ("prev", "上一等长区间", B(`SELECT COALESCE(SUM(deal_amount),0) deal,COUNT(*) n,SUM(CASE WHEN stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win FROM customers${P.w}`, ...P.a));
+    else addQ("prev", "上一等长区间(空)", B("SELECT 0 deal,0 n"));
+    if (Y) addQ("yoy", "去年同期", B(`SELECT COALESCE(SUM(deal_amount),0) deal,COUNT(*) n,SUM(CASE WHEN stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win FROM customers${Y.w}`, ...Y.a));
+    else addQ("yoy", "去年同期(空)", B("SELECT 0 deal,0 n"));
+    // 各负责人的九段漏斗原始分布（按 owner_id + stage 分组）
+    addQ("funnelByOwner", "九段漏斗按负责人", B(`SELECT c.owner_id, c.stage, COUNT(*) n FROM customers c${Wc.w} AND c.pool!='无效' GROUP BY c.owner_id, c.stage`, ...W.a));
 
     const rs = await env.DB.batch(qs1);
-    const R = i => rs[i].results || [];
+    const stats = {};
+    labels.forEach(([k, label], i) => {
+      const r = rs[i];
+      if (!r) throw new Error("统计结果缺失：「" + label + "」");
+      stats[k] = r.results || [];
+    });
+    const R = (k) => { const v = stats[k]; if (!v) throw new Error("统计结果缺失：" + k); return v; };
     // 漏斗：raw = 当前所在各阶段人数；funnel = 累计到达（含之后阶段），保证逐段不增、转化率 ≤100%
-    const funnelRaw = STAGES.map(x => ({ stage: x, n: (R(0).find(y => y.stage === x) || { n: 0 }).n }));
+    const funnelRaw = STAGES.map(x => ({ stage: x, n: (R("stage").find(y => y.stage === x) || { n: 0 }).n }));
     const funnel = [];
     { let acc = 0; for (let i = STAGES.length - 1; i >= 0; i--) { acc += funnelRaw[i].n; funnel[i] = { stage: STAGES[i], n: acc }; } }
-    const pools = POOLS.map(x => ({ pool: x, n: (R(1).find(y => y.pool === x) || { n: 0 }).n }));
-    const amt = R(2)[0] || { quote: 0, deal: 0, paid: 0, n: 0 };
+    const pools = POOLS.map(x => ({ pool: x, n: (R("pool").find(y => y.pool === x) || { n: 0 }).n }));
+    const amt = R("amount")[0] || { quote: 0, deal: 0, paid: 0, n: 0 };
     const warnDays = Number((await one(env, "SELECT v FROM settings WHERE k='pool_days_warn'"))?.v || 6);
     const warn = await one(env, `SELECT
       SUM(CASE WHEN pool='待跟进' THEN 1 ELSE 0 END) pending,
@@ -877,20 +928,32 @@ async function api(req, env, url) {
       SUM(CASE WHEN pool='正常' AND stage IN ('新增客户','意向客户','方案报价','定金客户','方案深化') AND COALESCE(last_follow_at,created_at)<=? THEN 1 ELSE 0 END) due
       FROM customers${W.w}`, nowCN().replace(/^(\d{4}-\d{2}-\d{2})/, dayCN(Math.max(0, warnDays - 2))), ...W.a);
     const pct = (a, b) => b ? Math.round(a / b * 1000) / 10 : 0;
-    const chans = R(5).map(r => ({ ...r, winRate: pct(r.win, r.n), quoteRate: pct(r.quote, r.n) }));
-    const dlvByOwner = {}; R(7).forEach(r => { const k = r.owner_id == null ? "null" : String(r.owner_id); dlvByOwner[k] = (dlvByOwner[k] || 0) + (r.deliv || 0); });
-    const people = R(6).map(r => {
+    const chans = R("channels").map(r => ({ ...r, winRate: pct(r.win, r.n), quoteRate: pct(r.quote, r.n) }));
+    const dlvByOwner = {};
+    // 员工进场次数：新流程的进场都记在交付项目节点上（kind='install'）；旧 deliveries 表仅作兼容
+    for (const r of await all(env, `SELECT p.owner_id, COUNT(*) n FROM project_nodes n JOIN projects p ON p.id=n.project_id
+      WHERE n.kind='install' GROUP BY p.owner_id`)) {
+      const k = r.owner_id == null ? "null" : String(r.owner_id);
+      dlvByOwner[k] = (dlvByOwner[k] || 0) + (r.n || 0);
+    }
+    // 每人自己的合同额 / 已收 / 待收（按明细聚合，不再依赖结果集的固定下标）
+    const moneyByOwner = {};
+    for (const r of await all(env, `SELECT COALESCE(owner_id,-1) oid, COALESCE(SUM(deal_amount),0) deal,
+        COALESCE(SUM(paid_amount),0) paid,
+        COALESCE(SUM(CASE WHEN deal_amount>paid_amount THEN deal_amount-paid_amount ELSE 0 END),0) unpaid
+      FROM customers WHERE deleted_at IS NULL GROUP BY owner_id`)) moneyByOwner[r.oid === -1 ? "null" : String(r.oid)] = r;
+    const people = R("people").map(r => {
       const key = r.owner_id == null ? "null" : String(r.owner_id);
       const valid = Math.max(0, r.n - (r.void || 0));
       return { ...r, valid,
         winRate: pct(r.win, r.n),            // 成交率（含无效）：成交 / 全部录入
         winRateValid: pct(r.win, valid),     // 净成交率：成交 / 有效客户
         quoteRate: pct(r.quote, r.n), depRate: pct(r.dep, r.n), voidRate: pct(r.void, r.n),
-        paid: r.paid || 0, unpaid: r.unpaid || 0, deliv: dlvByOwner[key] || 0,
+        paid: (moneyByOwner[key]?.paid) || 0, unpaid: (moneyByOwner[key]?.unpaid) || 0, deal: (moneyByOwner[key]?.deal) || 0, deliv: dlvByOwner[key] || 0,
         collectRate: pct(r.paid || 0, r.deal || 0) };
     });
-    const prevAmt = R(10)[0] || { deal: 0, n: 0, win: 0 };
-    const yoyAmt = R(11)[0] || { deal: 0, n: 0, win: 0 };
+    const prevAmt = R("prev")[0] || { deal: 0, n: 0, win: 0 };
+    const yoyAmt = R("yoy")[0] || { deal: 0, n: 0, win: 0 };
     // 总转化率：录入 → 抵达各段 → 成交 / 定金（漏斗已累计，直接取累计值）
     const fn = k => (funnel.find(x => x.stage === k) || { n: 0 }).n;
     const fnRaw = k => (funnelRaw.find(x => x.stage === k) || { n: 0 }).n;
@@ -904,7 +967,7 @@ async function api(req, env, url) {
       touchRate: pct(totTouch, totN), quoteRate: pct(totQuote, totN), depRate: pct(totDep, totN),
       winRate: pct(totWin, totN), winRateValid: pct(totWin, totN - (pools.find(x => x.pool === "无效") || { n: 0 }).n) };
     return json({ range: { from, to, label: range ? range.label : (from || to ? "自定义" : "全部") }, funnel, pools, amt,
-      byOwner: R(3), cohort: R(4), warn: warn || {}, chans, people, trend: R(9), conv,
+      byOwner: R("byOwner"), cohort: R("cohort"), warn: warn || {}, chans, people, trend: R("trend"), conv,
       prev: { deal: prevAmt.deal || 0, n: prevAmt.n || 0, win: prevAmt.win || 0 },
       yoy: { deal: yoyAmt.deal || 0, n: yoyAmt.n || 0, win: yoyAmt.win || 0, from: yr ? yr.from : "", to: yr ? yr.to : "" },
       stages: STAGES, channels: await loadChannels(env) });
@@ -1005,6 +1068,13 @@ async function api(req, env, url) {
   /* 蓄水池（公海）：列表 / 认领 / 分配 / 判无效 */
   if (p === "/reservoir" && m === "GET") {
     const qs = url.searchParams;
+    // 已签约进入交付流程的客户不参与「未跟进自动收回」，快到期列表也不提示（与池子流转口径一致）
+    const winIdx0 = STAGES.indexOf("成交客户");
+    const postWins0 = STAGES.slice(winIdx0);
+    const hasStageLog = (await one(env, "SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='customer_stage_logs'"))?.n > 0;
+    const postCut0 = hasStageLog ? ` AND c.id NOT IN (SELECT customer_id FROM customer_stage_logs WHERE stage IN (${postWins0.map(() => "?").join(",")}))` : "";
+    const notPostWins0 = ` AND c.stage NOT IN (${postWins0.map(() => "?").join(",")})`;
+
     const cfg = await all(env, "SELECT k,v FROM settings WHERE k IN ('pool_days_warn','pool_stages')");
     const cfgM = Object.fromEntries(cfg.map(r => [r.k, r.v]));
     const warnDays = Number(cfgM.pool_days_warn || 6);
@@ -1024,9 +1094,9 @@ async function api(req, env, url) {
     const due = await all(env, `SELECT c.id,c.name,c.community,c.stage,c.next_follow_at,c.last_follow_at,c.created_at,u.name owner_name,
       CAST(julianday(?)-julianday(COALESCE(c.last_follow_at,c.created_at)) AS INTEGER) idle_days
       FROM customers c LEFT JOIN users u ON u.id=c.owner_id
-      WHERE c.pool='正常' AND c.deleted_at IS NULL AND c.stage IN (${pStages.map(() => "?").join(",")})
+      WHERE c.pool='正常' AND c.deleted_at IS NULL AND c.stage IN (${pStages.map(() => "?").join(",")})${notPostWins0}${postCut0}
         AND COALESCE(c.last_follow_at,c.created_at) <= ?
-      ORDER BY idle_days DESC`, nowCN().slice(0, 19), ...pStages, dueCut + "T00:00:00+08:00");
+      ORDER BY idle_days DESC`, nowCN().slice(0, 19), ...pStages, ...postWins0, ...postWins0, dueCut + "T00:00:00+08:00");
     return json({ rows, total: rows.length, canClaim, load, due, warnDays, hotDays: Number(cfgM.pool_days_reclaim || 14), pools: POOLS });
   }
   if (p === "/reservoir" && m === "POST") {
