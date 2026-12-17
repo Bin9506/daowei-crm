@@ -22,10 +22,12 @@ const nowCN = () => new Date(Date.now() + 8 * 3600e3).toISOString().replace(/\.\
 /** 与 src/index.js 的 hashPw 同算法（PBKDF2-SHA256, 100000 次, 32 字节） */
 function createAccounts(db) {
   const stmt = db.raw.prepare(
-    "INSERT INTO users(id,username,name,role,pass_hash,salt,must_change,active,created_at) VALUES (?,?,?,?,?,?,1,1,?)");
-  const lines = ["# 初始账号（首次登录后请改密码）。此文件只在首次启动时生成一次，请妥善保管。", ""];
+    "INSERT INTO users(id,username,name,role,pass_hash,salt,must_change,active,created_at) VALUES (?,?,?,?,?,?,0,1,?)");
+  const lines = ["# 初始账号（默认口令 123456，可自行修改）", ""];
   for (const [id, username, name, role] of ACCOUNTS) {
-    const pw = Array.from({ length: 10 }, () => CHARS[crypto.randomInt(CHARS.length)]).join("");
+    // 系统管理员 admin 默认口令固定为 password（可登录后自行修改），不强制改密；其余账号随机生成并强制改密
+    // 所有初始账号默认口令统一 123456（不强制首次改密，可自行修改）
+    const pw = "123456";
     const salt = crypto.randomBytes(16);
     stmt.run(id, username, name, role, hashPw(pw, salt), b64(salt), nowCN());
     lines.push(`${username}\t${pw}\t${name}\t${role}`);
@@ -46,6 +48,25 @@ export function ensureDatabase(db, { mode = "clean", baseDir }) {
   if (mode === "seed" && db.count("customers") === 0) db.exec(read("seed.sql"));
 
   if (db.count("users") === 0) createAccounts(db);
+
+  // 人事：确保每个账号都有员工档案 + 主角色（默认账号创建晚于迁移 004 时补回填）
+  if (db.tableExists("employees")) {
+    try {
+      db.raw.exec(`INSERT OR IGNORE INTO user_roles(user_id, role_key)
+        SELECT id, role FROM users WHERE role IS NOT NULL AND role <> ''`);
+      db.raw.exec(`INSERT OR IGNORE INTO employees(employee_no, name, user_id, position, status, created_at, updated_at)
+        SELECT 'E' || printf('%04d', u.id), u.name, u.id,
+          CASE u.role
+            WHEN 'owner' THEN '老板' WHEN 'manager' THEN '店长' WHEN 'sales' THEN '销售'
+            WHEN 'scheme' THEN '方案' WHEN 'detail' THEN '深化' WHEN 'hw' THEN '后端'
+            WHEN 'butler' THEN '交付' WHEN 'gm' THEN '总经理' WHEN 'admin' THEN '系统管理员'
+            ELSE COALESCE(NULLIF(u.role, ''), '') END,
+          CASE WHEN u.active = 1 THEN 'active' ELSE 'leave' END,
+          u.created_at, u.created_at
+        FROM users u
+        WHERE NOT EXISTS (SELECT 1 FROM employees e WHERE e.user_id = u.id)`);
+    } catch { /* 回填失败不影响启动 */ }
+  }
 }
 
 /**
@@ -64,7 +85,7 @@ export function migrate(db, baseDir) {
     const n = Number(f.match(/^(\d+)/)[1]);
     if (n <= v) continue;
     const sql = fs.readFileSync(path.join(dir, f), "utf8");
-    for (const stmt of sql.split(/;\s*(?:\r?\n|$)/).map((s) => s.trim()).filter((s) => s && !s.startsWith("--"))) {
+    for (const stmt of sql.split(/;\s*(?:\r?\n|$)/).map((s) => s.replace(/^[ \t]*--.*$/gm, "").trim()).filter(Boolean)) {
       try { db.raw.exec(stmt); }
       catch (e) { if (!/duplicate column name|already exists/i.test(e.message)) throw new Error(`${f}: ${e.message}`); }
     }

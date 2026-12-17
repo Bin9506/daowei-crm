@@ -33,3 +33,23 @@ jobs:
           echo "$resp"
           echo "$resp" | grep -q '"ok":true' || { echo "login failed"; docker logs crm-ci; exit 1; }
           echo "login OK"
+  smoke-api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --omit=dev
+      - run: node scripts/smoke_delivery.mjs
+      - run: node scripts/smoke_issues.mjs
+      - run: node scripts/smoke_messaging.mjs
+      - run: node scripts/smoke_flow.mjs
+      - run: node scripts/smoke_hr.mjs
+      - run: node scripts/smoke_transfer.mjs
+      - run: node scripts/smoke_orderflow.mjs
+      - run: node scripts/smoke_finance.mjs
+      - run: node scripts/smoke_p0p1.mjs
+      - run: node scripts/smoke_fixes.mjs
+      - run: node scripts/smoke_aftersales.mjs
+      - run: node scripts/verify_perms.mjs

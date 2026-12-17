@@ -41,6 +41,12 @@ function yoyRange(from, to) {
   return { from: s(from), to: s(to) };
 }
 
+import { projectRoutes, ROLE_PRESETS } from "./projects.js";
+import { issueRoutes } from "./issues.js";
+import { messageRoutes } from "./messaging.js";
+import { hrRoutes } from "./hr.js";
+import { transferRoutes } from "./transfers.js";
+import { financeRoutes } from "./finance.js";
 const nowCN = () => new Date(Date.now() + 8 * 3600e3).toISOString().replace("Z", "+08:00").slice(0, 19) + "+08:00";
 const dayCN = (d = 0) => new Date(Date.now() + 8 * 3600e3 - d * 86400e3).toISOString().slice(0, 10);
 const json = (o, status = 200, headers = {}) => {
@@ -111,11 +117,19 @@ async function auth(req, env) {
     "SELECT u.id,u.username,u.name,u.role,u.must_change FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires_at>? AND u.active=1",
     t, nowCN());
   if (!u) return null;
-  const role = roleOf(u);
-  const roles = await loadRoles(env);
-  const def = roles[role];
-  const perms = def ? def.perms : normPerms(DEFAULT_PERMS.sales, null);
-  return { ...u, role, perms, see_all: perms["cust.view_all"] ? 1 : 0, dele: perms["cust.del"] ? 1 : 0 };
+  const primary = roleOf(u);
+  // 多角色：user_roles 存全部角色（无记录时回退 users.role 单角色）；权限取并集，rank 取最高
+  let keys = [];
+  try { keys = (await all(env, "SELECT role_key FROM user_roles WHERE user_id=?", u.id)).map(r => r.role_key); } catch { keys = []; }
+  if (!keys.length) keys = [primary];
+  if (!keys.includes(primary)) keys.unshift(primary);
+  const rolesMap = await loadRoles(env);
+  const perms = {};
+  for (const k of PERM_KEYS) perms[k] = 0;
+  for (const k of keys) { const d = rolesMap[k]; if (d && d.perms) for (const p of PERM_KEYS) if (d.perms[p]) perms[p] = 1; }
+  if (keys.some(k => PERM_LOCKED.includes(k))) for (const p of PERM_KEYS) perms[p] = 1;
+  const rank = Math.max(0, ...keys.map(k => rankOf(rolesMap, k)));
+  return { ...u, role: primary, roles: keys, rank, perms, see_all: perms["cust.view_all"] ? 1 : 0, dele: perms["cust.del"] ? 1 : 0 };
 }
 
 async function audit(env, actor, entity, entityId, action, from, to, reason) {
@@ -130,6 +144,14 @@ async function audit(env, actor, entity, entityId, action, from, to, reason) {
 // 「系统管理员」账号在数据层仍记为 owner，由 username 特判在代码层映射为 admin。
 const PRIV = ["owner", "manager", "admin"];            // 看全店 / 判无效
 const ADMINS = ["owner", "admin"];                     // 管人、改设置、删数据
+// 老板(owner) 与 系统管理员(admin) 职责分离：
+//   isBoss    —— 业务最高权限（管人、管业务、规则），但不碰运维
+//   isSysAdmin —— 系统运维（备份/恢复/清空数据/门店外观/数据库维护），仅 admin 账号
+// 备份、清空、门店外观等系统级功能一律用 isSysAdmin，不用 role 字符串散散写死。
+const hasRole = (me, k) => !!(me && (me.role === k || (Array.isArray(me.roles) && me.roles.includes(k))));
+const BOSS_ROLES = ["owner", "gm", "chairman"];   // 老板级：老板 / 总经理 / 董事长
+const isBoss = (me) => BOSS_ROLES.some(k => hasRole(me, k));
+const isSysAdmin = (me) => hasRole(me, "admin");
 const CUSTOM_PREFIX = "r:";                       // users.username 前缀标记自定义角色账号
 const parseAlias = (un) => {
   const s = String(un || "");
@@ -165,6 +187,26 @@ const PERM_DEF = [
   { g: "管理", k: "audit.view", n: "看操作日志" },
   { g: "管理", k: "user.manage", n: "人员管理", d: "加人、改人、停用、重置密码" },
   { g: "管理", k: "role.manage", n: "角色管理" },
+  { g: "交付", k: "project.view_all", n: "看全部交付项目", d: "不勾＝只看自己负责或参与的项目" },
+  { g: "交付", k: "project.create", n: "创建交付项目" },
+  { g: "交付", k: "project.edit", n: "编辑交付项目", d: "资料、送货安装计划与完成、备注" },
+  { g: "交付", k: "project.assign", n: "指派交付/交接负责人", d: "推进下一阶段时可指定由谁接手；不勾则由系统按岗位自动分配" },
+  { g: "交付", k: "project.advance", n: "推进交付阶段" },
+  { g: "交付", k: "project.correct", n: "更正阶段", d: "跳阶或回退，须填原因" },
+  { g: "交付", k: "project.drawing", n: "发布确认图纸版本" },
+  { g: "交付", k: "project.close", n: "结案", d: "验收完成后结案（须填验收记录，且无未关闭问题）" },
+  { g: "交付", k: "project.cancel", n: "取消交付项目" },
+  { g: "问题单", k: "issue.assign", n: "派单 / 转派" },
+  { g: "问题单", k: "issue.handle", n: "接单 / 处理 / 提交复核", d: "被指派的人默认可以" },
+  { g: "问题单", k: "issue.review", n: "复核（通过 / 退回）" },
+  { g: "问题单", k: "issue.close", n: "关闭 / 重开问题单" },
+  { g: "问题单", k: "issue.view_all", n: "查看全部售后", d: "老板/店长/交付可看全店售后" },
+  { g: "财务", k: "finance.view", n: "查看应收/收款（最小字段）", d: "仅客户姓名/订单/合同/已收/欠款/收款流水" },
+  { g: "财务", k: "finance.refund", n: "发起退款申请", d: "不能删除收款、不能自行批准退款" },
+  { g: "财务", k: "finance.approve", n: "审批退款", d: "老板/店长或有审批权的人" },
+  { g: "财务", k: "finance.write_contract", n: "设置合同金额", d: "修改订单合同额" },
+  { g: "财务", k: "finance.write_payment", n: "登记收款", d: "按订单登记收款" },
+  { g: "财务", k: "finance.assign_payment", n: "收款归属订单", d: "把未归属收款分配到订单" },
 ];
 const PERM_KEYS = PERM_DEF.map(x => x.k);
 const allPerms = () => Object.fromEntries(PERM_KEYS.map(k => [k, 1]));
@@ -173,10 +215,20 @@ const DEFAULT_PERMS = {
   admin: allPerms(),
   manager: { "cust.view_all": 1, "cust.create": 1, "cust.edit": 1, "cust.edit_other": 1, "cust.phone": 1,
     "fu.other": 1, "deal.quote": 1, "deal.pay": 1, "deal.deliver": 1, "cust.assign": 1, "cust.pool": 1,
-    "cust.claim": 1, "cust.del": 0, "stats.view": 1, "audit.view": 0, "user.manage": 0, "role.manage": 0 },
+    "cust.claim": 1, "cust.del": 0, "stats.view": 1, "audit.view": 0, "user.manage": 0, "role.manage": 0,
+    "project.view_all": 1, "project.create": 1, "project.edit": 1, "project.assign": 1, "project.advance": 1, "project.correct": 1, "project.drawing": 1, "project.cancel": 1, "project.close": 1,
+    "issue.assign": 1, "issue.handle": 1, "issue.review": 1, "issue.close": 1, "issue.view_all": 1, "finance.approve": 1, "finance.write_contract": 1, "finance.write_payment": 1, "finance.assign_payment": 1 },
   sales: { "cust.view_all": 0, "cust.create": 1, "cust.edit": 1, "cust.edit_other": 0, "cust.phone": 1,
     "fu.other": 0, "deal.quote": 1, "deal.pay": 1, "deal.deliver": 0, "cust.assign": 0, "cust.pool": 0,
-    "cust.claim": 1, "cust.del": 0, "stats.view": 1, "audit.view": 0, "user.manage": 0, "role.manage": 0 },
+    "cust.claim": 1, "cust.del": 0, "stats.view": 1, "audit.view": 0, "user.manage": 0, "role.manage": 0,
+    "project.view_all": 0, "project.create": 1, "project.edit": 1, "project.advance": 0, "project.correct": 0, "project.drawing": 0, "project.cancel": 0,
+    "issue.assign": 0, "issue.handle": 1, "issue.review": 0, "issue.close": 0 },
+  finance: { "cust.view_all": 0, "cust.create": 0, "cust.edit": 0, "cust.edit_other": 0, "cust.phone": 0,
+    "fu.other": 0, "deal.quote": 0, "deal.pay": 1, "deal.deliver": 0, "cust.assign": 0, "cust.pool": 0,
+    "cust.claim": 0, "cust.del": 0, "stats.view": 0, "audit.view": 0, "user.manage": 0, "role.manage": 0,
+    "project.view_all": 0, "project.create": 0, "project.edit": 0, "project.advance": 0, "project.correct": 0, "project.drawing": 0, "project.cancel": 0, "project.close": 0,
+    "issue.assign": 0, "issue.handle": 0, "issue.review": 0, "issue.close": 0,
+    "finance.view": 1, "finance.refund": 1, "finance.approve": 0, "finance.write_contract": 0, "finance.write_payment": 0, "finance.assign_payment": 0, "issue.view_all": 0 },
 };
 const normPerms = (p, base) => {
   const out = {};
@@ -184,16 +236,22 @@ const normPerms = (p, base) => {
   return out;
 };
 // 老板 / 系统管理员恒定全权限
-const PERM_LOCKED = ["owner", "admin"];
+const PERM_LOCKED = ["owner", "admin", "gm", "chairman"];
 const isAdmin = (me) => ADMINS.includes(me.role) || !!me?.perms?.["user.manage"];
 // 看全店还是只看自己
 const isSales = (me) => !me?.perms?.["cust.view_all"];
 const can = (me, k) => !!(me?.perms && me.perms[k]);
 const scope = (me) => (isSales(me) ? { sql: " AND owner_id=?", args: [me.id] } : { sql: "", args: [] });
 // 角色排序：数字越大权限越高（用于「不能动比自己权限高的人」）
-const ROLE_RANK = { sales: 1, manager: 2, owner: 3, admin: 4 };
+const ROLE_RANK = { sales: 1, manager: 2, owner: 3, gm: 3, chairman: 3, admin: 4 };
 const ROLE_NAME = { owner: "老板", manager: "店长", sales: "销售", admin: "系统管理员" };
 const BUILTIN_ROLES = ["owner", "manager", "sales", "admin"];
+/* 首次启动预置的岗位（自定义角色）：总经理沿用店长权限，其余按销售基线，老板可在「角色与权限」里改或删 */
+const DEFAULT_CUSTOM_ROLES = [["gm", "总经理", "manager"], ["chairman", "董事长", "owner"], ["scheme", "方案", "sales"], ["detail", "深化", "sales"], ["hw", "后端", "sales"], ["butler", "交付", "sales"], ["finance", "财务", "finance"]];
+// 工作台模板 / 可映射到的流程阶段默认岗位
+const ROLE_TEMPLATES = ["sales", "scheme", "detail", "hw", "butler", "finance", "manager"];
+const STAGE_ROLE_KEYS = ["sales", "scheme", "detail", "hw", "butler", "owner"];
+const DEFAULT_CUSTOM_META = { gm: { template: "manager" }, scheme: { template: "scheme", workflow_role: "scheme" }, detail: { template: "detail", workflow_role: "detail" }, hw: { template: "hw", workflow_role: "hw" }, butler: { template: "butler", workflow_role: "butler" }, finance: { template: "finance" } };
 const canSeeAll = (r) => (r?.perms?.["cust.view_all"] ? 1 : 0);
 // users.role 的 CHECK 约束已移除（2026-12 迁移）：自定义角色直接落真实 role key；历史 r:<role>|<账号> 前缀仍兼容
 
@@ -205,13 +263,14 @@ async function loadRoles(env, fresh) {
   if (!fresh && ROLES_CACHE.val && now - ROLES_CACHE.at < 30000) return ROLES_CACHE.val;
   const m = {};
   for (const k of BUILTIN_ROLES) m[k] = { key: k, name: ROLE_NAME[k], builtin: 1, perms: normPerms(DEFAULT_PERMS[k], null) };
-  let custom = [];
-  try { custom = JSON.parse((await one(env, "SELECT v FROM settings WHERE k='roles'"))?.v || "[]"); } catch { custom = []; }
+  let custom = [], firstRun = false;
+  try { const raw = (await one(env, "SELECT v FROM settings WHERE k='roles'"))?.v; if (raw == null) firstRun = true; custom = JSON.parse(raw || "[]"); } catch { custom = []; }
+  if (firstRun) custom = DEFAULT_CUSTOM_ROLES.map(([key, name, base]) => ({ key, name, perms: { ...DEFAULT_PERMS[base], ...(ROLE_PRESETS[key] || {}) }, ...(DEFAULT_CUSTOM_META[key] || {}) }));
   for (const r of custom) {
     if (!r || !r.key || m[r.key]) continue;
     // 兼容早期只存 see_all / dele 的角色
     const baseP = { "cust.view_all": r.see_all ? 1 : 0, "cust.del": r.dele ? 1 : 0 };
-    m[r.key] = { key: r.key, name: r.name || r.key, builtin: 0, perms: normPerms(r.perms, baseP) };
+    m[r.key] = { key: r.key, name: r.name || r.key, builtin: 0, perms: normPerms(r.perms, baseP), template: r.template || null, workflow_role: r.workflow_role || null };
   }
   // 内置角色的权限可以被改（存 overrides），但老板/管理员永远全权限
   try {
@@ -219,14 +278,20 @@ async function loadRoles(env, fresh) {
     for (const k of Object.keys(ov)) if (m[k] && !PERM_LOCKED.includes(k)) m[k].perms = normPerms(ov[k], DEFAULT_PERMS[k]);
   } catch {}
   for (const k of PERM_LOCKED) if (m[k]) m[k].perms = allPerms();
+  // 管家负责收尾结案：默认给管家「结案」权限（仍受结案条件约束：验收完成 + 无未关闭问题）
+  if (m.butler) m.butler.perms["project.close"] = 1;
+  if (m.butler) m.butler.perms["issue.view_all"] = 1;
+  // 财务角色模板：老库（settings.roles 已存在）也自动补上
+  if (!m.finance) { m.finance = { key: "finance", name: "财务", builtin: 0, perms: normPerms(null, DEFAULT_PERMS.finance), template: "finance" }; await saveRoles(env, m); }
+  if (firstRun) await saveRoles(env, m);
   ROLES_CACHE = { at: now, val: m };
   return m;
 }
-const rankOf = (roles, key) => (BUILTIN_ROLES.includes(key) ? (ROLE_RANK[key] || 0) : 2);
+const rankOf = (roles, key) => (ROLE_RANK[key] != null ? ROLE_RANK[key] : (BUILTIN_ROLES.includes(key) ? 0 : 2));
 const permCount = (r) => PERM_KEYS.filter(k => r?.perms?.[k]).length;
 async function saveRoles(env, roles) {
   dropRoleCache();
-  const custom = Object.values(roles).filter(r => !r.builtin).map(r => ({ key: r.key, name: r.name, perms: r.perms }));
+  const custom = Object.values(roles).filter(r => !r.builtin).map(r => ({ key: r.key, name: r.name, perms: r.perms, ...(r.template ? { template: r.template } : {}), ...(r.workflow_role ? { workflow_role: r.workflow_role } : {}) }));
   await run(env, "INSERT INTO settings(k,v) VALUES('roles',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", JSON.stringify(custom));
   const ov = {};
   for (const r of Object.values(roles)) if (r.builtin && !PERM_LOCKED.includes(r.key)) ov[r.key] = r.perms;
@@ -238,6 +303,21 @@ const bossId = async (env) => {
   return u ? u.id : null;
 };
 const canTouch = (me, target) => (rankOf(null, target?.role) < rankOf(null, me.role));
+/** 账号的最高角色等级（多角色取最高；无 user_roles 时回退 users.role） */
+async function userRank(env, uid, fallbackRole) {
+  try {
+    const ks = (await all(env, "SELECT role_key FROM user_roles WHERE user_id=?", uid)).map(r => r.role_key);
+    const list = ks.length ? ks : [fallbackRole];
+    return Math.max(0, ...list.map(k => rankOf(null, k)));
+  } catch { return rankOf(null, fallbackRole); }
+}
+const meRank = (me) => Math.max(0, ...((me && (me.roles && me.roles.length ? me.roles : [me.role])) || []).map(k => rankOf(null, k)));
+/** 可分配负责人：在职员工（employees.status='active' 且关联账号存在） */
+async function isActiveEmployee(env, uid) {
+  if (!uid) return false;
+  const e = await one(env, "SELECT 1 x FROM employees WHERE user_id=? AND status='active'", uid);
+  return !!e;
+}
 
 async function recalc(env, cid) {
   const q = await one(env, "SELECT COALESCE(SUM(amount),0) v FROM quotes WHERE customer_id=?", cid);
@@ -251,14 +331,30 @@ async function loadCustomer(env, me, id) {
   if (!c) return null;
   if (isSales(me) && c.owner_id !== me.id) return null;
   const owner = c.owner_id ? await one(env, "SELECT id,name FROM users WHERE id=?", c.owner_id) : null;
-  const [quotes, payments, followups, deliveries, logs] = await Promise.all([
+  const [quotes, payments, followups, deliveries, logs, projects] = await Promise.all([
     all(env, "SELECT * FROM quotes WHERE customer_id=? ORDER BY seq,id", id),
     all(env, "SELECT * FROM payments WHERE customer_id=? ORDER BY pay_date,id", id),
     all(env, "SELECT f.*,u.name uname FROM followups f LEFT JOIN users u ON u.id=f.user_id WHERE f.customer_id=? ORDER BY f.at DESC,f.id DESC", id),
     all(env, "SELECT * FROM deliveries WHERE customer_id=? ORDER BY at DESC,id DESC", id),
     all(env, "SELECT * FROM audit WHERE entity='customer' AND entity_id=? ORDER BY id DESC LIMIT 30", id),
+    all(env, `SELECT p.id,p.name,p.stage,p.status,p.owner_id,p.assignee_id,p.workflow,o.name owner_name,a.name assignee_name,p.next_step,p.due_date
+      FROM projects p LEFT JOIN users o ON o.id=p.owner_id LEFT JOIN users a ON a.id=p.assignee_id WHERE p.customer_id=? ORDER BY p.id DESC`, id),
   ]);
-  return { ...c, owner_name: owner?.name || null, quotes, payments, followups, deliveries, audit: logs };
+  // 关联订单：补当前阶段岗位名与责任人头像（前端直接展示）
+  let wf = null;
+  try { const w = await one(env, "SELECT v FROM settings WHERE k='workflow'"); wf = w ? JSON.parse(w.v) : null; } catch { wf = null; }
+  const stageRoleName = (project, key) => {
+    let stages = [];
+    try { const pw = project.workflow ? JSON.parse(project.workflow) : null; if (pw && Array.isArray(pw.stages)) stages = pw.stages; } catch { }
+    if (!stages.length && wf && Array.isArray(wf.stages)) stages = wf.stages;
+    const st = stages.find(x => x.key === key);
+    return st ? st.name : key;
+  };
+  const projectsOut = (projects || []).map(p => ({ ...p,
+    stage_name: stageRoleName(p, p.stage),
+    current_name: p.assignee_name || p.owner_name || null,
+  }));
+  return { ...c, owner_name: owner?.name || null, quotes, payments, followups, deliveries, audit: logs, projects: projectsOut };
 }
 
 /* ---------------- 池子流转 ---------------- */
@@ -292,7 +388,7 @@ async function runPools(env, actor) {
 }
 
 /* ---------------- 备份 ---------------- */
-const BACKUP_TABLES = ["users", "customers", "quotes", "payments", "followups", "deliveries", "settings", "audit", "photos"];
+const BACKUP_TABLES = ["users", "customers", "quotes", "payments", "followups", "deliveries", "settings", "audit", "photos", "projects", "project_nodes", "attachments", "issues", "issue_logs"];
 async function makeBackup(env, kind) {
   const dump = { app: "keflow", at: nowCN(), kind, tables: {} };
   for (const t of BACKUP_TABLES) {
@@ -353,6 +449,8 @@ async function api(req, env, url) {
     // 自定义角色账号在库里存成 r:<roleKey>|<账号>，登录时用账号名或全名都能登
     const u = await one(env, "SELECT * FROM users WHERE (username=? OR username LIKE ?) AND active=1", un, CUSTOM_PREFIX + "%|" + un);
     if (!u) return bad("账号或密码不对", 401);
+    // 未开通账号的员工（账号壳：pass_hash/salt 为空）不能登录
+    if (!u.pass_hash || !u.salt) return bad("账号或密码不对", 401);
     if ((await hashPw(password || "", u.salt)) !== u.pass_hash) return bad("账号或密码不对", 401);
     const token = newToken();
     await run(env, "INSERT INTO sessions(token,user_id,expires_at) VALUES(?,?,?)", token, u.id,
@@ -368,6 +466,20 @@ async function api(req, env, url) {
 
   if (!me) return bad("请先登录", 401);
 
+  /* ---- 交付模块：项目 / 阶段 / 节点 / 图纸（src/projects.js）---- */
+  const prj = await projectRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, loadRoles, saveRoles, DEFAULT_PERMS });
+  if (prj) return prj;
+  const isr = await issueRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN });
+  if (isr) return isr;
+  const msg = await messageRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, loadRoles });
+  if (msg) return msg;
+  const hr = await hrRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, loadRoles, rankOf, isSysAdmin });
+  if (hr) return hr;
+  const trf = await transferRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, isActiveEmployee });
+  if (trf) return trf;
+  const fin = await financeRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, loadRoles, all: (sql, ...a) => all(env, sql, ...a), one: (sql, ...a) => one(env, sql, ...a), run: (sql, ...a) => run(env, sql, ...a) });
+  if (fin) return fin;
+
   if (p === "/logout" && m === "POST") {
     await run(env, "DELETE FROM sessions WHERE token=?", cookie(req, "sid"));
     return json({ ok: true }, 200, { "set-cookie": "sid=; Path=/; Max-Age=0" });
@@ -377,8 +489,9 @@ async function api(req, env, url) {
     const names = Object.fromEntries(Object.values(roles).map(r => [r.key, r.name]));
     const [channels, brand] = await Promise.all([loadChannels(env), brandOf(env)]);
     return json({ user: { ...me }, stages: STAGES, channels, brand, pools: POOLS, roles: names,
+      workflow: (await projectRoutes({ req, env, url, p: "/workflow", m: "GET", me, can, json, bad })).workflow,
       roles_meta: Object.values(roles).filter(r => r.key !== "admin").map(r => ({ ...r, nperm: permCount(r), locked: PERM_LOCKED.includes(r.key), builtin: BUILTIN_ROLES.includes(r.key) })),
-      perm_def: PERM_DEF, my_perms: me.perms, my_rank: rankOf(roles, me.role), builtin: BUILTIN_ROLES });
+      perm_def: PERM_DEF, my_perms: me.perms, my_rank: (me.rank != null ? me.rank : rankOf(roles, me.role)), my_template: (roles[me.role] && roles[me.role].template) || null, builtin: BUILTIN_ROLES });
   }
 
   if (p === "/me/password" && m === "POST") {
@@ -415,6 +528,27 @@ async function api(req, env, url) {
       quote: "c.quote_amount DESC", deal: "c.deal_amount DESC", created: "c.created_at DESC", name: "c.name ASC" };
     sql += " ORDER BY " + (SORT[qs.get("sort")] || SORT.stage) + ", c.id DESC LIMIT 1000";
     const rows = await all(env, sql, ...args);
+    // 方案 / 深化 两人分列：方案取方案类阶段责任人；深化取深化/图纸/下单类阶段责任人
+    if (rows.length) {
+      const ids = rows.map(r => r.id);
+      const ph = ids.map(() => "?").join(",");
+      const ps = await all(env, `SELECT p.customer_id, p.stage, a.name nm
+        FROM projects p LEFT JOIN users a ON a.id = COALESCE(p.assignee_id, p.owner_id)
+        WHERE p.customer_id IN (${ph}) AND p.status='active' ORDER BY p.customer_id, p.id DESC`, ...ids);
+      const byCust = {};
+      for (const p of ps) { (byCust[p.customer_id] = byCust[p.customer_id] || []).push(p); }
+      const isScheme = st => /scheme/.test(String(st));
+      const isDetail = st => /detail|drawing|ordered|图纸/.test(String(st));
+      for (const r of rows) {
+        const list = byCust[r.id] || [];
+        const sp = list.find(p => isScheme(p.stage));
+        const dp = list.find(p => isDetail(p.stage));
+        r.scheme_name = sp ? sp.nm : null;
+        r.detail_name = dp ? dp.nm : null;
+        // 兼容旧字段：design_* 仍指向「正在方案/深化的谁」（优先深化，其次方案）
+        const cur = dp || sp; r.design_name = cur ? cur.nm : null;
+      }
+    }
     const sum = rows.reduce((a, r) => ({ quote: a.quote + r.quote_amount, deal: a.deal + r.deal_amount, paid: a.paid + r.paid_amount }), { quote: 0, deal: 0, paid: 0 });
     return json({ rows, total: rows.length, sum });
   }
@@ -430,6 +564,7 @@ async function api(req, env, url) {
       if (dup) return bad(`撞单：${dup.name}（${dup.owner_name || "未分配"}）已登记`, 409, { dup: { id: dup.id, name: dup.name, owner: dup.owner_name } });
     }
     const ownerId = isSales(me) ? me.id : (b.owner_id || (me.role === "admin" ? await bossId(env) : me.id));
+    if (ownerId && Number(ownerId) !== me.id && !(await isActiveEmployee(env, Number(ownerId)))) return bad("负责人须为在职员工");
     const stage = STAGES.includes(b.stage) ? b.stage : "新增客户";
     const r = await run(env,
       `INSERT INTO customers(code,name,phone,phone_norm,address,channel,stage,stage_rank,max_rank,pool,owner_id,created_at,last_follow_at,next_follow_at,quote_amount,deal_amount,paid_amount,tags,note,updated_at,
@@ -451,6 +586,7 @@ async function api(req, env, url) {
     const list = Array.isArray(b.rows) ? b.rows.slice(0, 500) : [];
     if (!list.length) return bad("没有可导入的数据");
     const ownerId = isSales(me) ? me.id : (b.owner_id || (me.role === "admin" ? await bossId(env) : me.id));
+    if (ownerId && Number(ownerId) !== me.id && !(await isActiveEmployee(env, Number(ownerId)))) return bad("负责人须为在职员工");
     const seen = new Set();
     const out = { ok: 0, dup: 0, fail: 0, errors: [] };
     const note = (msg) => { if (out.errors.length < 30) out.errors.push(msg); };
@@ -563,7 +699,7 @@ async function api(req, env, url) {
     if (!c) return bad("客户不存在或已在回收站", 404);
     if (kind === "assign") {
       if (!can(me, "cust.assign")) return bad("当前角色没有「改负责人」权限", 403);
-      const u = await one(env, "SELECT id,name FROM users WHERE id=? AND active=1", b.owner_id);
+      const u = await one(env, "SELECT u.id,u.name FROM users u JOIN employees e ON e.user_id=u.id AND e.status='active' WHERE u.id=? AND u.active=1", b.owner_id);
       if (!u) return bad("负责人不存在");
       await run(env, "UPDATE customers SET owner_id=?,updated_at=? WHERE id=?", u.id, nowCN(), id);
       await audit(env, me, "customer", id, "assign", c.owner_id, u.id, b.reason || "");
@@ -619,11 +755,14 @@ async function api(req, env, url) {
     if (!(await one(env, "SELECT id FROM customers WHERE id=? AND deleted_at IS NULL", id))) return bad("客户已在回收站或不存在", 404);
     const b = await body();
     if (!b.amount) return bad("金额必填");
+    const projId = Number(b.project_id) || 0;
+    const prj = projId ? await one(env, "SELECT id,customer_id FROM projects WHERE id=?", projId) : null;
+    if (projId && (!prj || prj.customer_id !== id)) return bad("订单不属于该客户");
     const cnt = await one(env, "SELECT COUNT(*) n FROM payments WHERE customer_id=?", id);
-    await run(env, "INSERT INTO payments(customer_id,seq,pay_date,amount,method,kind,proof_key,note,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-      id, cnt.n + 1, b.pay_date || dayCN(), Number(b.amount), b.method || "银行转账", b.kind || "定金", b.proof_key || null, b.note || "", nowCN());
+    await run(env, "INSERT INTO payments(customer_id,project_id,seq,pay_date,amount,method,kind,proof_key,note,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+      id, projId || null, cnt.n + 1, b.pay_date || dayCN(), Number(b.amount), b.method || "银行转账", b.kind || "定金", b.proof_key || null, b.note || "", nowCN());
     const r = await recalc(env, id);
-    await audit(env, me, "customer", id, "payment", "", b.amount, b.kind || "");
+    await audit(env, me, "customer", id, "payment", prj ? ("订单#" + projId) : "", b.amount, b.kind || "");
     return json({ ok: true, ...r });
   }
 
@@ -650,7 +789,7 @@ async function api(req, env, url) {
     const id = Number(mm[1]), tbl = mm[2], subId = Number(mm[3]);
     if (!(await one(env, "SELECT id FROM customers WHERE id=? AND deleted_at IS NULL", id))) return bad("客户已在回收站或不存在", 404);
 
-    const perm = { quotes: "deal.quote", payments: "deal.pay", deliveries: "deal.deliver", followups: null }[tbl];
+    const perm = { quotes: "deal.quote", payments: "finance.approve", deliveries: "deal.deliver", followups: null }[tbl];
     if (perm && !can(me, perm)) return bad("当前角色没有「" + PERM_DEF.find(d => d.k === perm).n + "」权限", 403);
     const b = await body();
     const reason = String(b.reason || "").trim();
@@ -696,18 +835,18 @@ async function api(req, env, url) {
       FROM customers c LEFT JOIN users u ON u.id=c.owner_id${Wc.w} AND (u.username IS NULL OR u.username<>'admin') GROUP BY c.owner_id ORDER BY deal DESC`, ...W.a));
     qs1.push(B(`SELECT substr(created_at,1,7) ym,COUNT(*) n,
       SUM(CASE WHEN max_rank>=2 THEN 1 ELSE 0 END) r2, SUM(CASE WHEN max_rank>=3 THEN 1 ELSE 0 END) r3,
-      SUM(CASE WHEN max_rank>=4 THEN 1 ELSE 0 END) r4, SUM(CASE WHEN max_rank>=6 THEN 1 ELSE 0 END) r6
+      SUM(CASE WHEN max_rank>=4 THEN 1 ELSE 0 END) r4, SUM(CASE WHEN stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) r6
       FROM customers${W.w} AND pool!='无效' GROUP BY ym ORDER BY ym`, ...W.a));
     // 渠道转化：每个渠道 录入数 / 到报价 / 到定金 / 成交 / 成交额 / 转化率
     qs1.push(B(`SELECT COALESCE(NULLIF(channel,''),'未填') ch,COUNT(*) n,
       SUM(CASE WHEN max_rank>=3 THEN 1 ELSE 0 END) quote, SUM(CASE WHEN max_rank>=4 THEN 1 ELSE 0 END) dep,
-      SUM(CASE WHEN max_rank>=6 THEN 1 ELSE 0 END) win, COALESCE(SUM(deal_amount),0) deal
+      SUM(CASE WHEN stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win, COALESCE(SUM(deal_amount),0) deal
       FROM customers${W.w} AND pool!='无效' GROUP BY ch ORDER BY n DESC`, ...W.a));
     // 个人转化率：每人 录入/到报价/到定金/到成交/成交额（不含无效 + 含无效，各算一版转化率）
     qs1.push(B(`SELECT c.owner_id,u.name,COUNT(c.id) n,
       SUM(CASE WHEN c.stage!='新增客户' THEN 1 ELSE 0 END) touch,
       SUM(CASE WHEN c.max_rank>=3 THEN 1 ELSE 0 END) quote, SUM(CASE WHEN c.max_rank>=4 THEN 1 ELSE 0 END) dep,
-      SUM(CASE WHEN c.max_rank>=6 THEN 1 ELSE 0 END) win, COALESCE(SUM(c.deal_amount),0) deal,
+      SUM(CASE WHEN c.stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win, COALESCE(SUM(c.deal_amount),0) deal,
       SUM(CASE WHEN c.pool='无效' THEN 1 ELSE 0 END) void
       FROM customers c LEFT JOIN users u ON u.id=c.owner_id${Wc.w} AND (u.username IS NULL OR u.username<>'admin') GROUP BY c.owner_id ORDER BY win DESC, n DESC`, ...W.a));
     // 交付侧：每人负责客户的已收款 / 未收尾款 / 进场次数
@@ -718,15 +857,18 @@ async function api(req, env, url) {
     // 时间趋势（按天或按月，看区间长度）
     const days = from && to ? Math.round((new Date(to) - new Date(from)) / 86400e3) + 1 : 365;
     const g = days <= 62 ? "substr(created_at,1,10)" : "substr(created_at,1,7)";
-    qs1.push(B(`SELECT ${g} k,COUNT(*) n,SUM(CASE WHEN max_rank>=6 THEN 1 ELSE 0 END) win FROM customers${W.w} GROUP BY k ORDER BY k`, ...W.a));
-    if (P) qs1.push(B(`SELECT COALESCE(SUM(deal_amount),0) deal,COUNT(*) n,SUM(CASE WHEN max_rank>=6 THEN 1 ELSE 0 END) win FROM customers${P.w}`, ...P.a));
+    qs1.push(B(`SELECT ${g} k,COUNT(*) n,SUM(CASE WHEN stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win FROM customers${W.w} GROUP BY k ORDER BY k`, ...W.a));
+    if (P) qs1.push(B(`SELECT COALESCE(SUM(deal_amount),0) deal,COUNT(*) n,SUM(CASE WHEN stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win FROM customers${P.w}`, ...P.a));
     else qs1.push(B("SELECT 0 deal,0 n"));
-    if (Y) qs1.push(B(`SELECT COALESCE(SUM(deal_amount),0) deal,COUNT(*) n,SUM(CASE WHEN max_rank>=6 THEN 1 ELSE 0 END) win FROM customers${Y.w}`, ...Y.a));
+    if (Y) qs1.push(B(`SELECT COALESCE(SUM(deal_amount),0) deal,COUNT(*) n,SUM(CASE WHEN stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END) win FROM customers${Y.w}`, ...Y.a));
     else qs1.push(B("SELECT 0 deal,0 n"));
 
     const rs = await env.DB.batch(qs1);
     const R = i => rs[i].results || [];
-    const funnel = STAGES.map(x => ({ stage: x, n: (R(0).find(y => y.stage === x) || { n: 0 }).n }));
+    // 漏斗：raw = 当前所在各阶段人数；funnel = 累计到达（含之后阶段），保证逐段不增、转化率 ≤100%
+    const funnelRaw = STAGES.map(x => ({ stage: x, n: (R(0).find(y => y.stage === x) || { n: 0 }).n }));
+    const funnel = [];
+    { let acc = 0; for (let i = STAGES.length - 1; i >= 0; i--) { acc += funnelRaw[i].n; funnel[i] = { stage: STAGES[i], n: acc }; } }
     const pools = POOLS.map(x => ({ pool: x, n: (R(1).find(y => y.pool === x) || { n: 0 }).n }));
     const amt = R(2)[0] || { quote: 0, deal: 0, paid: 0, n: 0 };
     const warnDays = Number((await one(env, "SELECT v FROM settings WHERE k='pool_days_warn'"))?.v || 6);
@@ -750,13 +892,14 @@ async function api(req, env, url) {
     });
     const prevAmt = R(10)[0] || { deal: 0, n: 0, win: 0 };
     const yoyAmt = R(11)[0] || { deal: 0, n: 0, win: 0 };
-    // 总转化率：录入 → 抵达各段 → 成交 / 定金
+    // 总转化率：录入 → 抵达各段 → 成交 / 定金（漏斗已累计，直接取累计值）
     const fn = k => (funnel.find(x => x.stage === k) || { n: 0 }).n;
-    const totN = funnel.reduce((a, b) => a + b.n, 0);
-    const totWin = fn("成交客户") + fn("方案下单") + fn("落地交付安装") + fn("已结案");
-    const totDep = fn("定金客户") + fn("方案深化") + totWin;
-    const totQuote = fn("方案报价") + totDep;
-    const totTouch = totN - fn("新增客户");
+    const fnRaw = k => (funnelRaw.find(x => x.stage === k) || { n: 0 }).n;
+    const totN = funnelRaw.reduce((a, b) => a + b.n, 0);
+    const totWin = fn("成交客户");
+    const totDep = fn("定金客户");
+    const totQuote = fn("方案报价");
+    const totTouch = totN - fnRaw("新增客户");
     const conv = { n: totN, valid: totN - (pools.find(x => x.pool === "无效") || { n: 0 }).n,
       touch: totTouch, quote: totQuote, dep: totDep, win: totWin,
       touchRate: pct(totTouch, totN), quoteRate: pct(totQuote, totN), depRate: pct(totDep, totN),
@@ -776,7 +919,7 @@ async function api(req, env, url) {
     const B = (sql, ...x) => env.DB.prepare(sql).bind(...a, ...x);
     const COLS = "c.id,c.name,c.phone,c.stage,c.pool,c.community,c.next_follow_at,c.deal_amount,c.paid_amount,u.name owner_name";
     const qs = [
-      B(`SELECT ${COLS} FROM customers c LEFT JOIN users u ON u.id=c.owner_id${w} AND c.pool='正常' AND substr(c.next_follow_at,1,10)<=? ORDER BY c.next_follow_at LIMIT 30`, today),
+      B(`SELECT ${COLS} FROM customers c LEFT JOIN users u ON u.id=c.owner_id${w} AND c.pool='正常' AND substr(c.next_follow_at,1,10)=? ORDER BY c.next_follow_at LIMIT 30`, today),
       B(`SELECT ${COLS} FROM customers c LEFT JOIN users u ON u.id=c.owner_id${w} AND c.pool='正常' AND substr(c.next_follow_at,1,10)<? ORDER BY c.next_follow_at LIMIT 30`, today),
       B(`SELECT ${COLS},c.quote_amount,c.updated_at FROM customers c LEFT JOIN users u ON u.id=c.owner_id${w} AND c.pool='正常' AND c.stage=? AND c.updated_at<=? ORDER BY c.updated_at LIMIT 30`, "方案报价", dayCN(7) + "T00:00:00+08:00"),
       B(`SELECT ${COLS} FROM customers c LEFT JOIN users u ON u.id=c.owner_id${w} AND c.deal_amount>c.paid_amount+0.5 ORDER BY (c.deal_amount-c.paid_amount) DESC LIMIT 30`),
@@ -789,7 +932,7 @@ async function api(req, env, url) {
       B(`SELECT c.stage, COUNT(*) n FROM customers c${w} GROUP BY c.stage`),
       B(`SELECT c.pool, COUNT(*) n FROM customers c${w} GROUP BY c.pool`),
       B(`SELECT substr(f.at,1,10) d, COUNT(*) n FROM followups f JOIN customers c ON c.id=f.customer_id${w} AND f.at>=? GROUP BY d`, dayCN(13)),
-      B(`SELECT COUNT(*) n, COALESCE(SUM(CASE WHEN c.max_rank>=6 THEN 1 ELSE 0 END),0) win,
+      B(`SELECT COUNT(*) n, COALESCE(SUM(CASE WHEN c.stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN 1 ELSE 0 END),0) win,
           COALESCE(SUM(CASE WHEN c.stage IN ('成交客户','方案下单','落地交付安装','已结案') THEN c.deal_amount ELSE 0 END),0) deal
          FROM customers c${w} AND c.created_at>=?`, ym + "-01"),
       B(`SELECT COALESCE(SUM(c.deal_amount),0) deal, COALESCE(SUM(c.paid_amount),0) paid FROM customers c${w} AND c.deal_amount>0`),
@@ -809,7 +952,7 @@ async function api(req, env, url) {
     const [channels, brand] = await Promise.all([loadChannels(env), brandOf(env)]);
     return json({ user: { ...me }, stages: STAGES, channels, brand, pools: POOLS, roles: names,
       roles_meta: Object.values(roles).filter(r => r.key !== "admin").map(r => ({ ...r, nperm: permCount(r), locked: PERM_LOCKED.includes(r.key), builtin: BUILTIN_ROLES.includes(r.key) })),
-      perm_def: PERM_DEF, my_perms: me.perms, my_rank: rankOf(roles, me.role), builtin: BUILTIN_ROLES, dash });
+      perm_def: PERM_DEF, my_perms: me.perms, my_rank: (me.rank != null ? me.rank : rankOf(roles, me.role)), my_template: (roles[me.role] && roles[me.role].template) || null, builtin: BUILTIN_ROLES, dash });
   }
 
   /* 系统设置：销售目标 / 公海规则 */
@@ -820,6 +963,9 @@ async function api(req, env, url) {
   if (p === "/settings" && m === "POST") {
     if (!can(me, "role.manage") && !can(me, "user.manage")) return bad("当前角色没有「系统设置」权限", 403);
     const b = await body();
+    /* 门店外观（店名/副标题/主题色/Logo）只有系统管理员能改；老板等角色不显示也不允许写。先校验再写库。 */
+    if (['brand_name','brand_sub','login_sub','brand_color','brand_logo'].some(k => b[k] !== undefined) && !isSysAdmin(me))
+      return bad("门店外观只能由系统管理员修改", 403);
     const allow = ["pool_days_warn", "pool_days_reclaim", "pool_stages", "claim_max"];
     const ym = dayCN(0).slice(0, 7);
     for (const k of allow) if (b[k] !== undefined) {
@@ -873,7 +1019,7 @@ async function api(req, env, url) {
     const rows = await all(env, sql, ...a);
     const canClaim = can(me, "cust.claim") || can(me, "cust.assign");
     // 保有量：每人当前正常客户数，供分配时参考
-    const load = await all(env, "SELECT u.id,u.name,COUNT(c.id) n FROM users u LEFT JOIN customers c ON c.owner_id=u.id AND c.pool='正常' AND c.deleted_at IS NULL WHERE u.active=1 GROUP BY u.id ORDER BY n ASC");
+    const load = await all(env, "SELECT u.id,u.name,COUNT(c.id) n FROM users u JOIN employees e ON e.user_id=u.id AND e.status='active' LEFT JOIN customers c ON c.owner_id=u.id AND c.pool='正常' AND c.deleted_at IS NULL WHERE u.active=1 GROUP BY u.id ORDER BY n ASC");
     // 快进蓄水池的：正常池里 N 天内没跟进（已过一半天数就提醒）
     const dueCut = dayCN(Math.floor(warnDays / 2));
     const due = await all(env, `SELECT c.id,c.name,c.community,c.stage,c.next_follow_at,c.last_follow_at,c.created_at,u.name owner_name,
@@ -905,7 +1051,7 @@ async function api(req, env, url) {
     if (target === "assign") {
       if (!can(me, "cust.assign")) return bad("当前角色没有「分配客户」权限", 403);
       const uid = Number(b.owner_id);
-      const u = await one(env, "SELECT id,name FROM users WHERE id=? AND active=1", uid);
+      const u = await one(env, "SELECT u.id,u.name FROM users u JOIN employees e ON e.user_id=u.id AND e.status='active' WHERE u.id=? AND u.active=1", uid);
       if (!u) return bad("选的人不存在或已停用");
       await run(env, "UPDATE customers SET owner_id=?,pool='正常',updated_at=?,next_follow_at=? WHERE id=?", uid, nowCN(), dayCN(1), id);
       await audit(env, me, "customer", id, "assign", c.owner_id, uid, `从蓄水池分配给${u.name}`);
@@ -993,7 +1139,14 @@ async function api(req, env, url) {
     if (BUILTIN_ROLES.includes(key)) key = "r" + key;
     const base = b.from && roles[b.from] ? roles[b.from].perms : DEFAULT_PERMS.sales;
     const src = Array.isArray(b.perms) ? Object.fromEntries(PERM_KEYS.map(k => [k, b.perms.includes(k) ? 1 : 0])) : b.perms;
-    roles[key] = { key, name, builtin: 0, perms: normPerms(src, base) };
+    const next = normPerms(src, base);
+    // 新建角色时也不能授予自己没有的权限（否则可造一个全权限角色再把自己改过去）
+    for (const k of PERM_KEYS) {
+      if (next[k] && !can(me, k)) return bad(`不能授予自己没有的权限：${PERM_DEF.find(d => d.k === k)?.n || k}`, 403);
+    }
+    const tpl = ROLE_TEMPLATES.includes(String(b.template || "")) ? String(b.template) : null;
+    const wfr = STAGE_ROLE_KEYS.includes(String(b.workflow_role || "")) ? String(b.workflow_role) : null;
+    roles[key] = { key, name, builtin: 0, perms: next, ...(tpl ? { template: tpl } : {}), ...(wfr ? { workflow_role: wfr } : {}) };
     await saveRoles(env, roles);
     await audit(env, me, "role", 0, "create", "", name, "");
     return json({ ok: true, key });
@@ -1014,6 +1167,10 @@ async function api(req, env, url) {
         if (Object.values(roles).some(r => r.key !== key && r.name === name)) return bad("同名角色已存在");
         roles[key].name = name;
       }
+      if (!roles[key].builtin) {
+        if (b.template !== undefined) { const t = String(b.template || ""); roles[key].template = ROLE_TEMPLATES.includes(t) ? t : null; }
+        if (b.workflow_role !== undefined) { const w = String(b.workflow_role || ""); roles[key].workflow_role = STAGE_ROLE_KEYS.includes(w) ? w : null; }
+      }
       if (b.perms) {
         // 前端传的是勾选的权限数组（[key,...]），也兼容 {key:1} 对象；数组按「勾了=1、没勾=0」处理
         const src = Array.isArray(b.perms) ? Object.fromEntries(PERM_KEYS.map(k => [k, b.perms.includes(k) ? 1 : 0])) : b.perms;
@@ -1029,7 +1186,7 @@ async function api(req, env, url) {
       return json({ ok: true, role: roles[key] });
     }
     if (BUILTIN_ROLES.includes(key)) return bad("内置角色不能删除，可以改它的权限", 403);
-    const used = await one(env, "SELECT COUNT(*) n FROM users WHERE role=? OR (role='manager' AND username LIKE ?)", key, CUSTOM_PREFIX + key + "|%");
+    const used = await one(env, "SELECT COUNT(*) n FROM users WHERE role=? OR (role='manager' AND username LIKE ?) OR id IN (SELECT user_id FROM user_roles WHERE role_key=?)", key, CUSTOM_PREFIX + key + "|%", key);
     if (used.n) return bad(`还有 ${used.n} 个账号在用这个角色，请先改掉他们的角色`, 400);
     const nm = roles[key].name;
     delete roles[key];
@@ -1042,7 +1199,7 @@ async function api(req, env, url) {
   if (p === "/users" && m === "GET") {
     const rows = await all(env, `SELECT u.id,u.username,u.name,u.role,u.active,u.must_change,u.last_login,u.created_at,
       (SELECT COUNT(*) FROM customers c WHERE c.owner_id=u.id AND c.deleted_at IS NULL) cust_n
-      FROM users u WHERE u.username<>'admin' ORDER BY u.id`);
+      FROM users u WHERE u.username<>'admin' AND u.pass_hash IS NOT NULL AND u.deleted_at IS NULL ORDER BY u.id`);
     const full = can(me, "user.manage");
     return json({ rows: rows.map(r => {
       const a = parseAlias(r.username);
@@ -1061,16 +1218,53 @@ async function api(req, env, url) {
     const roles = await loadRoles(env);
     if (!roles[b.role]) return bad("角色不合法");
     if (String(b.password).length < 6) return bad("密码至少 6 位");
+    // 不能建系统管理员；也不能建权限不低于自己的角色（防止店长等提权成老板）
     if (b.role === "admin") return bad("系统管理员账号只能由运维创建", 403);
+    if (rankOf(roles, b.role) >= meRank(me)) return bad("不能创建权限不低于自己的账号", 403);
     // 自定义角色直接落真实 role key（users.role 已无 CHECK 约束），账号名原样保存
     const dbRole = b.role;
     const dbName = String(b.username).trim();
     const salt = newSalt();
+    // 先查重，给出明确提示；再用唯一约束兜底并发
+    if (await one(env, "SELECT 1 FROM users WHERE username=?", dbName)) return bad("该登录账号已存在");
+    let newId = 0;
     try {
-      await run(env, "INSERT INTO users(username,name,role,pass_hash,salt,must_change,active,created_at) VALUES(?,?,?,?,?,1,1,?)",
+      const r = await run(env, "INSERT INTO users(username,name,role,pass_hash,salt,must_change,active,created_at) VALUES(?,?,?,?,?,0,1,?)",
         dbName, String(b.name).trim(), dbRole, await hashPw(b.password, salt), salt, nowCN());
-    } catch { return bad("该登录账号已存在"); }
-    await audit(env, me, "user", 0, "create", "", b.username, "");
+      newId = Number(r?.meta?.last_row_id || 0);
+    } catch (e) {
+      if (/UNIQUE|constraint/i.test(e.message || "")) return bad("该登录账号已存在");
+      throw e;
+    }
+    await audit(env, me, "user", newId, "create", "", dbName, "");
+    // 人事 1:1：建账号同时补员工档案 + 主角色进 user_roles
+    try {
+      const mx = await one(env, "SELECT COALESCE(MAX(CAST(substr(employee_no,2) AS INTEGER)),0) m FROM employees WHERE employee_no LIKE 'E%'");
+      let n = (Number(mx?.m) || 0) + 1; let empNo = "E" + String(n).padStart(4, "0");
+      while (await one(env, "SELECT 1 x FROM employees WHERE employee_no=?", empNo)) { n++; empNo = "E" + String(n).padStart(4, "0"); }
+      const posName = (roles[b.role] && roles[b.role].name) || b.role;
+      await run(env, "INSERT OR IGNORE INTO employees(employee_no,name,user_id,position,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+        empNo, String(b.name).trim(), newId, posName, "active", nowCN(), nowCN());
+    } catch { }
+    try { await run(env, "INSERT OR IGNORE INTO user_roles(user_id,role_key) VALUES(?,?)", newId, dbRole); } catch { }
+    return json({ ok: true, id: newId });
+  }
+  let upw = p.match(/^\/users\/(\d+)\/password$/);
+  if (upw && m === "POST") {
+    if (!can(me, "user.manage")) return bad("当前角色没有「人员管理」权限", 403);
+    const id = Number(upw[1]);
+    const u = await one(env, "SELECT id,username,name,role,active FROM users WHERE id=?", id);
+    if (!u) return bad("账号不存在", 404);
+    if (id === me.id) return bad("请用「改我的密码」修改自己的密码");
+    if (u.username === "admin") return bad("系统管理员账号只能在数据库里维护", 403);
+    if (!((await userRank(env, id, u.role)) < meRank(me))) return bad("不能重置权限不低于自己的账号密码", 403);
+    const b = await body();
+    const npw = String(b.password || "");
+    if (npw.length < 6) return bad("密码至少 6 位");
+    const salt = newSalt();
+    await run(env, "UPDATE users SET salt=?,pass_hash=?,must_change=0 WHERE id=?", salt, await hashPw(npw, salt), id);
+    await run(env, "DELETE FROM sessions WHERE user_id=?", id);
+    await audit(env, me, "user", id, "reset_pw", u.name, "", "重置密码");
     return json({ ok: true });
   }
   let um = p.match(/^\/users\/(\d+)$/);
@@ -1080,7 +1274,7 @@ async function api(req, env, url) {
     if (!u) return bad("账号不存在", 404);
     if (id === me.id) return bad("不能改自己，请用「改我的密码」");
     if (u.username === "admin") return bad("系统管理员账号只能在数据库里维护", 403);
-    if (!canTouch(me, u)) return bad("不能修改权限不低于自己的账号", 403);
+    if (!((await userRank(env, id, u.role)) < meRank(me))) return bad("不能修改权限不低于自己的账号", 403);
 
     if (m === "PATCH") {
       if (!can(me, "user.manage")) return bad("无权修改该账号", 403);
@@ -1090,19 +1284,31 @@ async function api(req, env, url) {
         const rcv = Number(b.owner_id) || 0;
         if (rcv) {
           const to = await one(env, "SELECT id,name FROM users WHERE id=? AND active=1", rcv);
-          if (!to) return bad("接收人不存在或已停用");
+          if (!to || !(await isActiveEmployee(env, rcv))) return bad("接收人不存在或已停用（须为在职员工）");
           moved = (await one(env, "SELECT COUNT(*) n FROM customers WHERE owner_id=? AND deleted_at IS NULL", id)).n;
           if (moved) await run(env, "UPDATE customers SET owner_id=?,updated_at=? WHERE owner_id=? AND deleted_at IS NULL", rcv, nowCN(), id);
           await audit(env, me, "customer", 0, "assign", u.name, to.name, `交接 ${moved} 户`);
         }
       }
       const sets = [], args = [];
+      let newRoles = null;
       if (b.name != null && String(b.name).trim()) { sets.push("name=?"); args.push(String(b.name).trim()); }
-      if (b.role && b.role !== roleOf(u)) {
+      if (Array.isArray(b.roles)) {
+        const roles = await loadRoles(env);
+        const keys = [...new Set(b.roles.map(x => String(x)).filter(k => roles[k]))];
+        for (const k of keys) {
+          if (k === "admin" && !isSysAdmin(me)) return bad("系统管理员只能由运维授予", 403);
+          if (!isSysAdmin(me) && rankOf(roles, k) >= meRank(me)) return bad("不能授予权限不低于自己的角色", 403);
+        }
+        newRoles = keys;
+      } else if (b.role && b.role !== roleOf(u)) {
         const roles = await loadRoles(env);
         if (!roles[b.role]) return bad("角色不合法");
         if (b.role === "admin") return bad("系统管理员只能由运维授予", 403);
+        // 不能把人改成权限不低于自己的角色（防止提权）
+        if (rankOf(roles, b.role) >= meRank(me)) return bad("不能把账号改成权限不低于自己的角色", 403);
         sets.push("role=?"); args.push(b.role);
+        newRoles = [b.role];
         // 老方案账号名带 r:<role>| 前缀，改角色时顺手还原成纯账号名
         const cur = parseAlias(u.username);
         if (cur) { sets.push("username=?"); args.push(cur.login); }
@@ -1117,35 +1323,49 @@ async function api(req, env, url) {
         sets.push("salt=?", "pass_hash=?", "must_change=0");
         args.push(salt, await hashPw(String(b.password), salt));
       }
-      if (!sets.length && !moved) return bad("没有要修改的内容");
+      if (!sets.length && !moved && !newRoles) return bad("没有要修改的内容");
       if (sets.length) {
         args.push(id);
         await run(env, `UPDATE users SET ${sets.join(",")} WHERE id=?`, ...args);
         if (b.active != null && !Number(b.active)) await run(env, "DELETE FROM sessions WHERE user_id=?", id);
         if (b.password) await run(env, "DELETE FROM sessions WHERE user_id=?", id);
       }
+      if (newRoles) {
+        await run(env, "DELETE FROM user_roles WHERE user_id=?", id);
+        for (const k of newRoles) await run(env, "INSERT OR IGNORE INTO user_roles(user_id,role_key) VALUES(?,?)", id, k);
+        if (Array.isArray(b.roles)) await run(env, "UPDATE users SET role=? WHERE id=?", newRoles[0] || "", id);
+      }
+      // 人事档案同步：姓名 / 停用→leave / 启用→active
+      try {
+        if (b.name != null && String(b.name).trim()) await run(env, "UPDATE employees SET name=?, updated_at=? WHERE user_id=?", String(b.name).trim(), nowCN(), id);
+        if (b.active != null && Number(b.active) !== Number(u.active)) {
+          const st = Number(b.active) ? "active" : "leave";
+          await run(env, "UPDATE employees SET status=?, updated_at=? WHERE user_id=? AND status<>'resigned'", st, nowCN(), id);
+        }
+      } catch { }
       if (moved) await audit(env, me, "user", id, "handover", u.name, `转出 ${moved} 户`, "账号交接");
       if (sets.length) await audit(env, me, "user", id, "edit", u.role + "/" + u.name,
         [b.name, b.role, b.active == null ? "" : (Number(b.active) ? "启用" : "停用"), b.password ? "重置密码" : ""].filter(Boolean).join("/"), "");
       return json({ ok: true, moved });
     }
 
-    // DELETE：有客户的先转给操作人，避免孤儿单
+    // 归档/离职（不再物理删除账号）：名下有客户的先转给操作人；保留账号与历史，仅停用
     if (!can(me, "user.manage")) return bad("当前角色没有「人员管理」权限", 403);
     const b = await body().catch(() => ({}));
     const rcv = Number((b && b.owner_id) || 0);
     let to = { id: me.id, name: me.name };
     if (rcv && rcv !== id) {
       const r2 = await one(env, "SELECT id,name FROM users WHERE id=? AND active=1", rcv);
-      if (!r2) return bad("接收人不存在或已停用");
+      if (!r2 || !(await isActiveEmployee(env, rcv))) return bad("接收人不存在或已停用（须为在职员工）");
       to = r2;
     }
     const cnt = (await one(env, "SELECT COUNT(*) n FROM customers WHERE owner_id=? AND deleted_at IS NULL", id)).n;
     await run(env, "UPDATE customers SET owner_id=?,updated_at=? WHERE owner_id=? AND deleted_at IS NULL", to.id, nowCN(), id);
+    await run(env, "UPDATE users SET active=0, deleted_at=? WHERE id=?", nowCN(), id);
     await run(env, "DELETE FROM sessions WHERE user_id=?", id);
-    await run(env, "DELETE FROM users WHERE id=?", id);
-    await audit(env, me, "user", id, "delete", u.username + "/" + u.name,
-      cnt ? `名下 ${cnt} 户转给 ${to.name}` : "", "删除账号");
+    try { await run(env, "UPDATE employees SET status='resigned', leave_date=COALESCE(leave_date,?), updated_at=? WHERE user_id=?", nowCN().slice(0, 10), nowCN(), id); } catch { }
+    await audit(env, me, "user", id, "archive", u.username + "/" + u.name,
+      cnt ? `名下 ${cnt} 户转给 ${to.name}` : "", "离职归档（保留账号与历史）");
     return json({ ok: true, moved: cnt, to: to.name });
   }
 
@@ -1240,17 +1460,17 @@ async function api(req, env, url) {
 
   /* 备份：定时快照 + 手动下载 */
   if (p === "/backups" && m === "GET") {
-    if (!can(me, "user.manage")) return bad("没有权限", 403);
+    if (!isSysAdmin(me)) return bad("只有系统管理员能操作备份", 403);
     const rows = await all(env, "SELECT at,kind,bytes,raw,enc FROM backups ORDER BY at DESC LIMIT 20");
     return json({ rows });
   }
   if (p === "/backups" && m === "POST") {
-    if (!can(me, "user.manage")) return bad("没有权限", 403);
+    if (!isSysAdmin(me)) return bad("只有系统管理员能操作备份", 403);
     const r = await makeBackup(env, "manual");
     return json({ ok: true, ...r });
   }
   if (p === "/backups/latest" && m === "GET") {
-    if (!can(me, "user.manage")) return bad("没有权限", 403);
+    if (!isSysAdmin(me)) return bad("只有系统管理员能操作备份", 403);
     const at = url.searchParams.get("at");
     const row = at ? await one(env, "SELECT * FROM backups WHERE at=?", at) : await one(env, "SELECT * FROM backups ORDER BY at DESC LIMIT 1");
     if (!row) return bad("还没有备份", 404);
@@ -1328,7 +1548,7 @@ async function api(req, env, url) {
 
   /* 交店前清空：账号与设置保留，业务数据整批进回收站 */
   if (p === "/wipe" && m === "POST") {
-    if (!ADMINS.includes(me.role)) return bad("只有老板或系统管理员能清空数据", 403);
+    if (!isSysAdmin(me)) return bad("只有系统管理员能清空数据", 403);
     const b = await body();
     if (String(b.confirm || "").trim() !== "清空") return bad("请按提示输入「清空」两个字");
     const u = await one(env, "SELECT pass_hash,salt FROM users WHERE id=?", me.id);

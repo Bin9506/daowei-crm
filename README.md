@@ -21,6 +21,7 @@ cat data/初始账号.txt        # 首次启动自动生成的 6 个登录账号
 - 跟进：跟进记录、下次跟进提醒、超期未跟进自动掉入公海
 - 报价 → 收款 → 交付：金额、欠款、交付进度一条线
 - 统计：客户漏斗、成交与回款、员工业绩
+- 交付项目：客户签约后创建，阶段流程可配置，节点记录、确认图纸版本、送货安装计划与实际
 - 权限：老板 / 店长 / 销售 / 自定义角色，操作有审计日志
 - 备份：每天 03:15 自动快照到 `backups/`，保留 30 份；也可在管理页手动备份
 
@@ -31,15 +32,20 @@ cat data/初始账号.txt        # 首次启动自动生成的 6 个登录账号
 ├─ Dockerfile           Node 24 单阶段构建，无原生模块
 ├─ server.js            HTTP 入口：/api/* → Worker，其余 → 静态文件
 ├─ src/index.js         后端业务逻辑（与 Cloudflare Worker 版共用）
+├─ src/projects.js       交付项目、阶段、图纸、节点接口
 ├─ adapter/             把 node:sqlite 包装成 D1 调用形状；静态资源；初始化
 ├─ public/              前端单页
+├─ public/admin_workflow.js  交付流程管理页脚本
 ├─ schema.sql           表结构
 ├─ seed.sql             演示数据（INIT_MODE=seed 时使用）
-└─ scripts/             生成演示数据、本地验收脚本
+├─ migrations/          增量数据库迁移
+└─ scripts/             生成演示数据、本地验收脚本、smoke_delivery.mjs（接口冒烟）
 ```
 
 ## 技术栈
 
 Node 24 + 内置 `node:sqlite`（镜像里没有编译链，任何平台都能构建）、原生 HTML/JS 前端、docker-compose。
+
+每次推送 GitHub Actions 都会构建镜像并运行接口冒烟测试（`scripts/smoke_delivery.mjs`）。
 
 同一套后端也可以部署到 Cloudflare Workers + D1：`wrangler.toml` 是模板，把 `database_id` 换成你自己的 D1 即可（见 `wrangler.dev.toml` 的本地开发配置）。
