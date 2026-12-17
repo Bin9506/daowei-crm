@@ -820,6 +820,7 @@ async function openCust(id, tab){
   const prev = S.cache.cust;
   S.cache.cust = c;
   if(!prev || prev.id !== c.id) S.cache.designOpen = 0;
+  S.cache.custTimeline = null;
   await loadCustExtra(c.id);
   if(tab) S.cache.custTab = tab;
   const keep = S.cache.custTab && S.cache.custTab !== 'new' ? S.cache.custTab : 'overview';
@@ -847,9 +848,10 @@ async function custTab(t){
   const canEd = hasPerm('cust.edit') || hasPerm('project.create');
   const ex = (S.cache.custExtra && S.cache.custExtra.cid === c.id) ? S.cache.custExtra : { contracts: [], visits: [], tasks: [] };
   const openTasks = ex.tasks.filter(x => x.status !== 'done').length;
+  const tlCache = S.cache.custTimeline && S.cache.custTimeline.cid === c.id ? S.cache.custTimeline : null;
   const TABS2 = [['overview','概览',0],['follow','跟进',c.followups.length],['quote','报价',c.quotes.length],
     ['pay','收款',c.payments.length],['contract','合同',ex.contracts.length],['design','设计',openTasks],
-    ['dlv','交付',c.deliveries.length],['log','记录',c.audit.length]];
+    ['dlv','交付',c.deliveries.length],['log','记录',c.audit.length],['timeline','时间轴',tlCache ? tlCache.rows.length : 0]];
 
   const head = `
   <div class="mhead">
@@ -1057,6 +1059,11 @@ body = custProjCard(c) + `
         }).join('')}
       </tbody></table>`:emptyBox('暂无设计任务')}
     </div>`;
+  } else if(t==='timeline'){
+    const tl = S.cache.custTimeline && S.cache.custTimeline.cid === c.id ? S.cache.custTimeline : null;
+    if(!tl) body = `<div class="card"><h3>全流程时间轴</h3>${loadingBox('正在加载时间轴…')}</div>`;
+    else if(tl.error) body = `<div class="card"><h3>全流程时间轴</h3><div class="err">${esc(tl.error)} <button class="sm" onclick="S.cache.custTimeline=null;custTab('timeline')">重试</button></div></div>`;
+    else body = timelineHtml(tl.rows);
   } else {
     body = `<div class="card"><h3>变更记录 · ${c.audit.length}</h3>
       ${c.audit.map(a=>`<div class="tl-item" style="padding:9px 0">
@@ -1066,6 +1073,7 @@ body = custProjCard(c) + `
   }
 
   $('#modal').innerHTML = head + body;
+  if(t==='timeline' && (!S.cache.custTimeline || S.cache.custTimeline.cid !== c.id)) loadCustTimeline(c.id);
   if(t==='design' && S.cache.designOpen) loadVersions(S.cache.designOpen);
   if(t==='accept' && $('#cbOwner')){ api('/assignees').then(r=>{ const sel=$('#cbOwner'); if(!sel) return; sel.innerHTML='<option value="">—</option>'+r.rows.map(x=>`<option value="${x.id}" ${p.close_balance_owner_id===x.id?'selected':''}>${esc(x.name)}</option>`).join(''); }).catch(()=>{}); }
   if($('#mask')) $('#mask').scrollTop = 0;
@@ -1077,6 +1085,28 @@ body = custProjCard(c) + `
       if(sel) sel.innerHTML = '<option value="">—</option>' + u.rows.map(x=>`<option value="${x.id}" ${x.id===c.owner_id?'selected':''}>${esc(x.name)}</option>`).join('');
     }catch(e){}
   }
+}
+
+/* ---------- 客户详情：全流程时间轴 ---------- */
+const TL_NAME = { stage:'阶段', followup:'跟进', quote:'报价', payment:'收款', contract:'合同', measure:'量房', design:'设计', install:'交付', acceptance:'验收', issue:'售后', transfer:'转交', system:'系统' };
+function timelineHtml(rows){
+  const head = `<h3 style="justify-content:space-between"><span>全流程时间轴</span><span class="hint" style="font-weight:400">从录入到交付，一户一档</span></h3>`;
+  if(!rows || !rows.length) return `<div class="card">${head}${emptyBox('暂无记录')}</div>`;
+  return `<div class="card">${head}<div class="ctl">${rows.map(e=>`
+    <div class="ctl-row ${esc(e.type)}">
+      <div class="ctl-head"><b>${esc(dt(e.at))}</b><span class="tag">${esc(TL_NAME[e.type]||e.type||'记录')}</span>${e.actor?`<span>${esc(e.actor)}</span>`:'<span>—</span>'}</div>
+      <div class="ctl-title">${esc(e.title)}</div>
+      ${e.desc?`<p class="ctl-desc">${esc(e.desc)}</p>`:''}
+    </div>`).join('')}</div></div>`;
+}
+async function loadCustTimeline(cid){
+  try{
+    const r = await api('/customers/' + cid + '/timeline');
+    S.cache.custTimeline = { cid: Number(cid), rows: (r && r.rows) || [] };
+  }catch(e){
+    S.cache.custTimeline = { cid: Number(cid), rows: [], error: e.message };
+  }
+  if(S.cache.cust && S.cache.cust.id === Number(cid) && S.cache.custTab === 'timeline') custTab('timeline');
 }
 
 /* ---------- 客户详情：合同 ---------- */

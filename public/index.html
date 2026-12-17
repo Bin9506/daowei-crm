@@ -489,6 +489,24 @@ td{font-variant-numeric:tabular-nums}
 .tl-item .tc{margin:5px 0 0;font-size:13px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
 .tl-item .tn{font-size:12px;color:var(--mut);margin-top:4px}
 .tl-item .ta{margin-top:6px;display:flex;gap:6px;flex-wrap:wrap}
+
+/* 客户详情 · 全流程时间轴（颜色只取设计变量） */
+.ctl{position:relative;margin:8px 0 0;padding-left:22px}
+.ctl::before{content:'';position:absolute;left:5px;top:8px;bottom:10px;width:1px;background:var(--line2)}
+.ctl-row{position:relative;padding:0 0 16px}
+.ctl-row:last-child{padding-bottom:2px}
+.ctl-row::before{content:'';position:absolute;left:-21px;top:5px;width:9px;height:9px;border-radius:50%;background:var(--tl-c,var(--mut));box-shadow:0 0 0 3px var(--c-card)}
+.ctl-row.stage{--tl-c:var(--acc)}
+.ctl-row.followup,.ctl-row.transfer{--tl-c:var(--c-info)}
+.ctl-row.quote,.ctl-row.measure,.ctl-row.design{--tl-c:var(--cat-violet)}
+.ctl-row.payment{--tl-c:var(--warn)}
+.ctl-row.contract,.ctl-row.install,.ctl-row.acceptance{--tl-c:var(--ok)}
+.ctl-row.issue{--tl-c:var(--bad)}
+.ctl-row.system{--tl-c:var(--mut)}
+.ctl-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--fg2)}
+.ctl-head b{font-weight:600;color:var(--fg)}
+.ctl-title{font-size:13.5px;font-weight:600;line-height:1.5;margin-top:2px}
+.ctl-desc{margin:3px 0 0;font-size:12.5px;line-height:1.65;color:var(--fg2);white-space:pre-wrap;word-break:break-word}
 .fieldrow{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
 .sec-t{font-size:12px;font-weight:600;color:var(--fg2);margin:18px 0 2px}
 .sec-t:first-child{margin-top:0}
