@@ -556,12 +556,11 @@ async function viewStats(v){
   <p class="hint" style="margin:-4px 0 16px">成交金额环比：${up(s.amt.deal, s.prev.deal)||'<span class="hint">上一周期没有成交，无法对比</span>'}
     ${s.yoy&&s.yoy.from?` · 同比（${s.yoy.from} ~ ${s.yoy.to}）：${up(s.amt.deal, s.yoy.deal)||'<span class="hint">去年同期没有成交</span>'}`:''}</p>
 
-  <div class="card"><h3>整体转化 <span class="hint" style="font-weight:400">环形＝各环节占全部录入客户的比例</span></h3>
+  <div class="card"><h3>整体转化 <span class="hint" style="font-weight:400">逐段转化：意向 / 新增 · 定金 / 意向 · 成交 / 定金</span></h3>
     <div class="donuts">
-      ${donut(c.touchRate, C.pri, '跟进率', `已跟进 <em>${c.touch}</em> / ${c.n} 户`, c.touchRate+'%')}
-      ${donut(c.quoteRate, C.violet, '报价率', `出过报价 <em>${c.quote}</em> / ${c.n} 户`, c.quoteRate+'%')}
-      ${donut(c.depRate, C.warn, '定金率', `已交定金 <em>${c.dep}</em> / ${c.n} 户`, c.depRate+'%')}
-      ${donut(c.winRate, C.ok, '成交率', `成交 <em>${c.win}</em> / ${c.n} 户`, c.winRate+'%')}
+      ${donut(c.intentRate, C.pri, '意向率', `意向客户 <em>${c.intent}</em> / ${c.n} 户新增`, pctTxt(c.intent, c.n))}
+      ${donut(c.depRateIntent, C.warn, '定金率', `已交定金 <em>${c.dep}</em> / ${c.intent} 户意向`, pctTxt(c.dep, c.intent))}
+      ${donut(c.winRateDep, C.ok, '成交率', `成交 <em>${c.win}</em> / ${c.dep} 户定金`, pctTxt(c.win, c.dep))}
     </div>
     <p class="hint" style="margin:12px 0 0">净成交率（剔除无效客户）<b>${c.winRateValid}%</b> · 有效客户 ${c.valid} 户 · 无效 ${Math.max(0,c.n-c.valid)} 户 · 定金 → 成交 <b>${pctTxt(c.win,c.dep)}</b> · 报价 → 成交 <b>${pctTxt(c.win,c.quote)}</b></p>
   </div>

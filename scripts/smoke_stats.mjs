@@ -33,6 +33,15 @@ const login = async (u) => { cookie = ""; return (await call("POST", "/api/login
 check("老板登录", await login("laoban"));
 const [ss, s] = await call("GET", "/api/stats?range=all");
 check("统计接口可用", ss === 200 && !!s, `${ss}`);
+{
+  const cv = s.conv || {}, fn = (k) => ((s.funnel || []).find((x) => x.stage === k) || { n: 0 }).n;
+  const exp = (a, b) => (b ? Math.round(a / b * 1000) / 10 : 0);
+  check("整体转化：逐段口径字段存在", ["intent", "intentRate", "depRateIntent", "winRateDep", "quoteRateIntent"].every((k) => k in cv), Object.keys(cv).join(","));
+  check("整体转化：意向 ≥ 定金 ≥ 成交", cv.intent >= cv.dep && cv.dep >= cv.win, `${cv.intent}/${cv.dep}/${cv.win}`);
+  check("整体转化：意向率 = 意向 / 新增", cv.intentRate === exp(cv.intent, cv.n) && cv.intent === fn("意向客户") && cv.n === fn("新增客户"), `${cv.intentRate}% = ${cv.intent}/${cv.n}`);
+  check("整体转化：定金率 = 定金 / 意向", cv.depRateIntent === exp(cv.dep, cv.intent), `${cv.depRateIntent}% = ${cv.dep}/${cv.intent}`);
+  check("整体转化：成交率 = 成交 / 定金", cv.winRateDep === exp(cv.win, cv.dep), `${cv.winRateDep}% = ${cv.win}/${cv.dep}`);
+}
 
 const db = new DatabaseSync(DB, { readOnly: true });
 const q = (sql, ...a) => db.prepare(sql).all(...a);
