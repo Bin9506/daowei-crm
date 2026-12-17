@@ -309,8 +309,8 @@ async function viewList(v){
     <td class="hm" data-l="小区/户型">${esc(c.community||'—')}${c.house_type?' · '+esc(c.house_type):''}${c.area?' · '+esc(c.area)+'㎡':''}</td>
     <td class="hm" data-l="渠道"><span class="chan">${esc(c.channel||'—')}</span></td>
     <td class="hm" data-l="阶段"><span class="tag ${stageCls(c.stage)}">${esc(c.stage)}</span></td>
-    <td class="hm" data-l="方案">${c.scheme_name ? person(c.scheme_name, 22, c.scheme_avatar) : '<span class="hint">—</span>'}</td>
-    <td class="hm" data-l="深化">${c.detail_name ? person(c.detail_name, 22, c.detail_avatar) : '<span class="hint">—</span>'}</td>
+    <td class="hm" data-l="方案">${c.scheme_name ? person(c.scheme_name, 22, c.scheme_avatar)+(c.scheme_stage?`<span class="sub">${esc(c.scheme_stage)}</span>`:'') : '<span class="hint">—</span>'}</td>
+    <td class="hm" data-l="深化">${c.detail_name ? person(c.detail_name, 22, c.detail_avatar)+(c.detail_stage?`<span class="sub">${esc(c.detail_stage)}</span>`:'') : '<span class="hint">—</span>'}</td>
     <td class="hm" data-l="意向">${c.grade?`<span class="grade ${esc(c.grade)}">${esc(c.grade)}</span>`:'<span class="hint">—</span>'}</td>
     <td class="hm" data-l="负责人">${person(c.owner_name||'未分配', 22, c.owner_avatar)}</td>
     <td class="hm" data-l="报价">${moneyOr(c.quote_amount) ? '¥'+money(c.quote_amount) : '<span class="hint">—</span>'}</td>

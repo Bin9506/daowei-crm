@@ -238,7 +238,7 @@ const DEFAULT_PERMS = {
   sales: { "cust.view_all": 0, "cust.create": 1, "cust.edit": 1, "cust.edit_other": 0, "cust.phone": 1,
     "fu.other": 0, "deal.quote": 1, "deal.pay": 1, "deal.deliver": 0, "cust.assign": 0, "cust.pool": 0,
     "cust.claim": 1, "cust.del": 0, "stats.view": 1, "audit.view": 0, "user.manage": 0, "role.manage": 0,
-    "project.view_all": 0, "project.create": 1, "project.edit": 1, "project.advance": 0, "project.correct": 0, "project.drawing": 0, "project.cancel": 0,
+    "project.view_all": 0, "project.create": 1, "project.edit": 1, "project.advance": 1, "project.assign": 1, "project.correct": 0, "project.drawing": 0, "project.cancel": 0,
     "issue.assign": 0, "issue.handle": 1, "issue.review": 0, "issue.close": 0 },
   finance: { "cust.view_all": 0, "cust.create": 0, "cust.edit": 0, "cust.edit_other": 0, "cust.phone": 0,
     "fu.other": 0, "deal.quote": 0, "deal.pay": 1, "deal.deliver": 0, "cust.assign": 0, "cust.pool": 0,
@@ -559,9 +559,12 @@ async function api(req, env, url) {
     if (rows.length) {
       const ids = rows.map(r => r.id);
       const ph = ids.map(() => "?").join(",");
-      const ps = await all(env, `SELECT p.customer_id, p.stage, a.name nm
+      const ps = await all(env, `SELECT p.customer_id, p.stage, p.workflow, a.name nm
         FROM projects p LEFT JOIN users a ON a.id = COALESCE(p.assignee_id, p.owner_id)
         WHERE p.customer_id IN (${ph}) AND p.status='active' ORDER BY p.customer_id, p.id DESC`, ...ids);
+      const stageNameOf = (p, key) => {
+        try { const w = JSON.parse(p.workflow || "null"); const s = (w && w.stages || []).find(x => x.key === key); return s ? s.name : key; } catch { return key; }
+      };
       const byCust = {};
       for (const p of ps) { (byCust[p.customer_id] = byCust[p.customer_id] || []).push(p); }
       const isScheme = st => /scheme/.test(String(st));
@@ -571,7 +574,9 @@ async function api(req, env, url) {
         const sp = list.find(p => isScheme(p.stage));
         const dp = list.find(p => isDetail(p.stage));
         r.scheme_name = sp ? sp.nm : null;
+        r.scheme_stage = sp ? stageNameOf(sp, sp.stage) : null;
         r.detail_name = dp ? dp.nm : null;
+        r.detail_stage = dp ? stageNameOf(dp, dp.stage) : null;
         // 兼容旧字段：design_* 仍指向「正在方案/深化的谁」（优先深化，其次方案）
         const cur = dp || sp; r.design_name = cur ? cur.nm : null;
       }

@@ -335,10 +335,11 @@ export async function projectRoutes(ctx) {
     if (ti < 0) return bad("目标阶段不存在");
     if (ti === from) return bad("项目已经在这个阶段");
     const forward = ti === from + 1;
-    // 需要岗位交接的阶段：普通前进必须先有待确认/已确认交接；有「更正」权限者可跳过（须原因+审计）
+    // 需要岗位交接的阶段：有「推进阶段」权限即可直接推进（销售安排到方案/深化不再卡在接收人确认）；
+    // 无推进权限者仍需先完成交接确认，或由有「更正」权限者填写原因推进
     if (forward && HANDOVER_CHECKLISTS[pr.stage]) {
       const hoOk = await q("SELECT 1 x FROM project_handovers WHERE project_id=? AND from_stage=? AND to_stage=? AND status='confirmed' LIMIT 1", pr.id, pr.stage, to).first();
-      if (!hoOk) {
+      if (!hoOk && !can(me, "project.advance")) {
         if (!can(me, "project.correct")) return bad("该阶段需要先发起并完成交接（接收人确认）后才能推进；或由有「更正」权限的人填写原因直接推进");
         if (!String(b.reason || "").trim()) return bad("跳过交接直接推进必须填写原因");
       }
