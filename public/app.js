@@ -470,6 +470,7 @@ async function viewWarn(v){
     :emptyBox('蓄水池是空的')}
   </div>`;
   v.innerHTML = h;
+  if (typeof renderTasksSection === 'function') { const taskBox = document.createElement('div'); v.appendChild(taskBox); renderTasksSection(taskBox); }
 }
 
 function donutPool(items, total){
@@ -615,6 +616,7 @@ async function viewStats(v){
       <td data-l="成交">${x.win}</td><td data-l="成交额">¥${money(x.deal)}</td>
       <td data-l="成交率" class="hm"><div style="display:flex;align-items:center;gap:6px"><div class="hbar" style="flex:1"><div style="width:${Math.min(100,x.winRate)}%;background:#0c9d3f"></div></div><b>${x.winRate}%</b></div></td></tr>`).join('')}
   </tbody></table>`:emptyBox('这个时间段内还没有渠道数据')}</div>
+  ${(typeof renderChannelsSection === 'function') ? renderChannelsSection() : ''}
 
   <div class="two">
     <div class="card"><h3>走势 <span class="hint" style="font-weight:400">${s.trend.length&&s.trend[0].k.length===10?'按天':'按月'} · 蓝=录入 绿=成交</span></h3>
@@ -2054,7 +2056,7 @@ async function viewProj(v){
   const pview = S.cache.projView || 'list';
   const viewSeg = `<div class="projseg">
     ${canAll ? `<div class="seg"><button class="${f.scope==='mine'?'pri':''}" onclick="S.cache.projF.scope='mine';viewProj($('#view'))">我的进行中</button><button class="${f.scope==='all'?'pri':''}" onclick="S.cache.projF.scope='all';viewProj($('#view'))">全店全部</button></div>` : ''}
-    <div class="seg"><button class="${pview==='list'?'pri':''}" onclick="S.cache.projView='list';viewProj($('#view'))">列表</button><button class="${pview==='board'?'pri':''}" onclick="S.cache.projView='board';viewProj($('#view'))">阶段看板</button></div>
+    <div class="seg"><button class="${pview==='list'?'pri':''}" onclick="S.cache.projView='list';viewProj($('#view'))">列表</button><button class="${pview==='board'?'pri':''}" onclick="S.cache.projView='board';viewProj($('#view'))">阶段看板</button><button class="${pview==='schedule'?'pri':''}" onclick="S.cache.projView='schedule';viewProj($('#view'))">安装排期</button></div>
   </div>`;
   const boardHtml = `<div class="kboard">${wf.stages.map(st => {
     const list = rows.filter(r => r.stage === st.key);
@@ -2090,7 +2092,7 @@ async function viewProj(v){
         <div><label>搜索客户 / 项目 / 参考号</label><input id="pq" value="${esc(f.q)}" placeholder="输入后回车" onkeydown="if(event.key==='Enter'){S.cache.projF.q=this.value.trim();viewProj(\$('#view'))}" onchange="S.cache.projF.q=this.value.trim();viewProj(\$('#view'))"></div>
         <div><label>阶段</label><select onchange="S.cache.projF.stage=this.value;viewProj(\$('#view'))"><option value="">全部</option>${wf.stages.map(s=>`<option value="${s.key}" ${f.stage===s.key?'selected':''}>${esc(s.name)}</option>`).join('')}</select></div>
       </div></div>`
-    + (pview === 'board' ? (rows.length ? boardHtml : emptyHtml) : emptyHtml);
+    + (pview === 'board' ? (rows.length ? boardHtml : emptyHtml) : pview === 'schedule' ? ((typeof renderScheduleSection === 'function') ? renderScheduleSection() : emptyHtml) : emptyHtml);
 }
 
 async function openProj(id){

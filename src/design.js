@@ -92,6 +92,13 @@ export async function designRoutes(ctx) {
       status, status === "done" ? now : null, me.id, now).run();
     const id = Number(r.meta.last_row_id);
     await audit(env, me, "measure_visit", id, "create", "", status, b.note || "");
+    try { const { spawnAutoTasks } = await import("./tasks.js");
+      const cu = await one("SELECT owner_id,name FROM customers WHERE id=?", cid);
+      await spawnAutoTasks({ all: (sql, ...a) => all(sql, ...a), one: (sql, ...a) => one(sql, ...a), run: (sql, ...a) => run(sql, ...a) },
+        status === "done" ? "measure_done" : "measure_booked",
+        { owner_id: measurerId || me.id, customer_id: cid, project_id: pid || 0, created_by: me.id,
+          note: status === "done" ? `客户「${cu ? cu.name : ""}」量房已完成，请制作方案` : `客户「${cu ? cu.name : ""}」已预约量房（${String(b.visit_at || "").slice(0, 16)}），请确认量房时间` }, now);
+    } catch (e) { }
     return json({ ok: true, id });
   }
 
@@ -246,6 +253,12 @@ export async function designRoutes(ctx) {
     if (tr.needNote) { sets.push("note=?"); args.push(String(b.note || "").trim().slice(0, 500)); }
     await q(`UPDATE design_tasks SET ${sets.join(",")} WHERE id=?`, ...args, t.id).run();
     await audit(env, me, "design_task", t.id, mm[2].replace(/-/g, "_"), t.status, tr.to, b.note || "");
+    if (mm[2] === "finish") { try { const { spawnAutoTasks } = await import("./tasks.js");
+      const cu = await one("SELECT owner_id,name FROM customers WHERE id=?", t.customer_id);
+      await spawnAutoTasks({ all: (sql, ...a) => all(sql, ...a), one: (sql, ...a) => one(sql, ...a), run: (sql, ...a) => run(sql, ...a) },
+        "design_done", { owner_id: (cu && cu.owner_id) || me.id, customer_id: t.customer_id, project_id: t.project_id || 0, created_by: me.id,
+          note: `客户「${cu ? cu.name : ""}」方案已完成，请邀约客户到店沟通` }, now);
+    } catch (e) { } }
     return json({ ok: true, status: tr.to });
   }
 

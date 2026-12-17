@@ -159,7 +159,7 @@ async function qsCompare(id){
     const rows = (r.rows||[]).filter(s=>s.id!==id);
     if(!rows.length) return toast('没有其他版本可对比','bad');
     openModal(`<div class="mhead"><h3>版本对比</h3><button class="ghost" style="width:36px;height:36px;padding:0" onclick="qsBack()">✕</button></div>
-      <div class="row"><div><label>对比对象</label><select id="qsCmpTo">${rows.map(s=>`<option value="${s.id}">V${s.version} ${esc(s.title||'')}（${esc(s.status)}）</option>`).join('')}</select></div>
+      <div class="row"><div><label>对比对象</label><select id="qsCmpTo">${rows.map(s=>`<option value="${s.id}">V${s.version} ${esc(s.title||'')}（${s.status==='confirmed'?'已确认':s.status==='archived'?'已归档':'草稿'}）</option>`).join('')}</select></div>
       <div class="btncell"><button class="sm pri" onclick="qsCompareGo(${id})">对比</button></div></div><div id="qsCmpOut"></div>`);
   }catch(e){ toast(e.message,'bad'); }
 }

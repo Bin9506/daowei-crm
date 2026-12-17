@@ -52,6 +52,9 @@ import { designRoutes } from "./design.js";
 import { quoteSheetRoutes } from "./quote_sheets.js";
 import { productionRoutes } from "./production.js";
 import { timelineRoutes } from "./timeline.js";
+import { scheduleRoutes } from "./schedule.js";
+import { taskRoutes, spawnAutoTasks } from "./tasks.js";
+import { channelRoutes } from "./channels.js";
 const nowCN = () => new Date(Date.now() + 8 * 3600e3).toISOString().replace("Z", "+08:00").slice(0, 19) + "+08:00";
 const dayCN = (d = 0) => new Date(Date.now() + 8 * 3600e3 - d * 86400e3).toISOString().slice(0, 10);
 const json = (o, status = 200, headers = {}) => {
@@ -584,6 +587,16 @@ async function api(req, env, url) {
   if (prd) return prd;
   const tln = await timelineRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, all: (sql, ...a) => all(env, sql, ...a), one: (sql, ...a) => one(env, sql, ...a), run: (sql, ...a) => run(env, sql, ...a) });
   if (tln) return tln;
+  // 安装排期 / 统一任务中心 / 渠道管理
+  const tdb = { all: (sql, ...a) => all(env, sql, ...a), one: (sql, ...a) => one(env, sql, ...a), run: (sql, ...a) => run(env, sql, ...a) };
+  // 自动任务：同一业务事件只生成一次（event_key 幂等），失败不阻断主流程
+  const autoTask = (event, payload) => spawnAutoTasks(tdb, event, { created_by: me.id, ...payload }, nowCN()).catch(() => {});
+  const sch = await scheduleRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, all: tdb.all, one: tdb.one, run: tdb.run });
+  if (sch) return sch;
+  const tsk = await taskRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, all: tdb.all, one: tdb.one, run: tdb.run });
+  if (tsk) return tsk;
+  const chn = await channelRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, all: tdb.all, one: tdb.one, run: tdb.run });
+  if (chn) return chn;
 
   if (p === "/logout" && m === "POST") {
     await run(env, "DELETE FROM sessions WHERE token=?", cookie(req, "sid"));
@@ -820,6 +833,7 @@ async function api(req, env, url) {
       if (!u) return bad("负责人不存在");
       await run(env, "UPDATE customers SET owner_id=?,updated_at=? WHERE id=?", u.id, nowCN(), id);
       await audit(env, me, "customer", id, "assign", c.owner_id, u.id, b.reason || "");
+      if (Number(c.owner_id) !== Number(u.id)) await autoTask("customer_assigned", { owner_id: u.id, customer_id: id, note: `${me.name} 把客户「${c.name}」分配给 ${u.name}` });
       return json({ ok: true });
     }
     if (!POOLS.includes(b.pool)) return bad("池状态不合法");
@@ -880,6 +894,12 @@ async function api(req, env, url) {
       id, projId || null, cnt.n + 1, b.pay_date || dayCN(), Number(b.amount), b.method || "银行转账", b.kind || "定金", b.proof_key || null, b.note || "", nowCN());
     const r = await recalc(env, id);
     await audit(env, me, "customer", id, "payment", prj ? ("订单#" + projId) : "", b.amount, b.kind || "");
+    if (/定金|订金/.test(String(b.kind || "定金"))) {
+      const cu = await one(env, "SELECT owner_id,name FROM customers WHERE id=?", id);
+      const pr = prj ? await one(env, "SELECT owner_id,assignee_id FROM projects WHERE id=?", projId) : null;
+      const designer = pr && (pr.assignee_id || pr.owner_id);
+      await autoTask("deposit_paid", { owner_id: designer || (cu && cu.owner_id) || me.id, customer_id: id, project_id: projId || 0, note: `客户「${cu ? cu.name : ""}」已交${b.kind || "定金"} ¥${b.amount}，请安排方案深化` });
+    }
     return json({ ok: true, ...r });
   }
 
@@ -898,6 +918,11 @@ async function api(req, env, url) {
     await run(env, "INSERT INTO deliveries(customer_id,at,times,kind,note,photo_key,checker,created_at) VALUES(?,?,?,?,?,?,?,?)",
       id, b.at ? b.at + "T00:00:00+08:00" : nowCN(), times, times === 1 ? "首次进场" : "二次进场", b.note || "", b.photo_key, b.checker || me.name, nowCN());
     await audit(env, me, "customer", id, "delivery", "", times, b.note || "");
+    {
+      const cu = await one(env, "SELECT owner_id,name FROM customers WHERE id=?", id);
+      const pr = await one(env, "SELECT id,owner_id,assignee_id FROM projects WHERE customer_id=? AND status='active' ORDER BY id DESC LIMIT 1", id);
+      await autoTask("install_done", { owner_id: (pr && (pr.assignee_id || pr.owner_id)) || (cu && cu.owner_id) || me.id, customer_id: id, project_id: pr ? pr.id : 0, note: `客户「${cu ? cu.name : ""}」第 ${times} 次进场已登记，请安排客户验收` });
+    }
     return json({ ok: true, times });
   }
 

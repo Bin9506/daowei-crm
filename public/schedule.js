@@ -110,6 +110,7 @@ function renderScheduleSection() {
   }
   if (!SCH.anchor) SCH.anchor = schToday();
   SCH.open = "";
+  setTimeout(schLoad, 30);   // 容器插入 DOM 后再拉数据
   const seg = [["day", "日"], ["week", "周"], ["month", "月"]].map(([v, n]) => `<button class="${SCH.view === v ? "pri" : ""}" onclick="schView('${v}')">${n}</button>`).join("");
   return `<div class="sch">
     <div class="sch-bar"><div class="seg">${seg}</div>

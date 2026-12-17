@@ -37,8 +37,10 @@ for (const f of ["schema.sql", "seed.sql", "server.js", "package.json"]) fs.copy
   const imp = 'import { timelineRoutes } from "./timeline.js";';
   const disp = "if (tln) return tln;";
   if (!s.includes(imp) || !s.includes(disp)) { console.error("副本 index.js 未找到接入点（import timelineRoutes / if (tln) return tln;）"); process.exit(1); }
+if (!s.includes('scheduleRoutes')) {
   s = s.replace(imp, imp + '\nimport { scheduleRoutes } from "./schedule.js";');
   s = s.replace(disp, disp + '\n  const sch = await scheduleRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, all: (sql, ...a) => all(env, sql, ...a), one: (sql, ...a) => one(env, sql, ...a), run: (sql, ...a) => run(env, sql, ...a) });\n  if (sch) return sch;');
+}
   fs.writeFileSync(file, s);
   check("副本 index.js 接入 scheduleRoutes", s.includes('scheduleRoutes({ req, env, url, p, m, me') && s.includes('import { scheduleRoutes }'), "import + dispatch 各 1 处");
 }

@@ -98,8 +98,10 @@ const R = { from: "2026-12-01", to: "2026-12-31" };
   const imp = 'import { timelineRoutes } from "./timeline.js";';
   const dsp = "  if (tln) return tln;";
   if (src.split(imp).length !== 2 || src.split(dsp).length !== 2) { console.error("副本 index.js 没找到接入点（import timelineRoutes / if (tln)）"); process.exit(1); }
+if (!src.includes('channelRoutes')) {
   src = src.replace(imp, imp + '\nimport { channelRoutes } from "./channels.js";');
   src = src.replace(dsp, dsp + "\n  const chn = await channelRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, all: (sql, ...a) => all(env, sql, ...a), one: (sql, ...a) => one(env, sql, ...a), run: (sql, ...a) => run(env, sql, ...a) });\n  if (chn) return chn;");
+}
   fs.writeFileSync(idx, src);
   // node-cron：沿用已有依赖（不引入新依赖），找不到时临时 npm 安装到副本目录
   const cands = [process.env.KEFLOW_NODE_MODULES, path.join(ROOT, "node_modules"), path.resolve(ROOT, "..", "keflow-v2", "node_modules")].filter(Boolean);

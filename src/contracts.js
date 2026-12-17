@@ -276,6 +276,13 @@ export async function contractRoutes(ctx) {
     if (!sets.length) return bad("没有要更新的内容");
     sets.push("updated_at=?"); args.push(now);
     await run(`UPDATE contracts SET ${sets.join(",")} WHERE id=?`, ...args, id);
+    if (newStatus === "active") { try { const { spawnAutoTasks } = await import("./tasks.js");
+      const cu = await one("SELECT owner_id,name FROM customers WHERE id=?", ct.customer_id);
+      const prj = ct.project_id ? await one("SELECT owner_id,assignee_id FROM projects WHERE id=?", ct.project_id) : null;
+      await spawnAutoTasks({ all: (sql, ...a) => all(sql, ...a), one: (sql, ...a) => one(sql, ...a), run: (sql, ...a) => run(sql, ...a) },
+        "contract_active", { owner_id: (prj && (prj.assignee_id || prj.owner_id)) || (cu && cu.owner_id) || me.id, customer_id: ct.customer_id, project_id: ct.project_id || 0, created_by: me.id,
+          note: `客户「${cu ? cu.name : ""}」合同 ${ct.code} 已生效，请审核下单资料` }, now);
+    } catch (e) { } }
     if (changed.length) {
       await audit(env, me, "contract", id, "edit",
         JSON.stringify(Object.fromEntries(changed.map((x) => [x.field, x.from]))).slice(0, 300),

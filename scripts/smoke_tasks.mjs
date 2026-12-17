@@ -40,8 +40,10 @@ let idx = fs.readFileSync(idxFile, "utf8");
 const IMP = 'import { timelineRoutes } from "./timeline.js";';
 const DISP = "if (tln) return tln;";
 if (!idx.includes(IMP) || !idx.includes(DISP)) { console.error("副本 index.js 缺少接入锚点"); process.exit(1); }
-idx = idx.replace(IMP, IMP + '\nimport { taskRoutes } from "./tasks.js";')
+if (!idx.includes('taskRoutes')) {
+  idx = idx.replace(IMP, IMP + '\nimport { taskRoutes } from "./tasks.js";')
   .replace(DISP, DISP + '\n  const tsk = await taskRoutes({ req, env, url, p, m, me, body, can, bad, json, audit, nowCN, all: (sql, ...a) => all(env, sql, ...a), one: (sql, ...a) => one(env, sql, ...a), run: (sql, ...a) => run(env, sql, ...a) });\n  if (tsk) return tsk;');
+}
 fs.writeFileSync(idxFile, idx);
 
 // 3. 初始化演示库（含 023 任务表迁移）
@@ -249,6 +251,34 @@ cookie = "";
 check("未登录 401", s === 401, `${s} ${j?.error || ""}`);
 [s, j] = await call("GET", "/api/task-rules");
 check("未登录看规则 401", s === 401, `${s} ${j?.error || ""}`);
+
+/* ---------- 业务钩子：客户分配 / 定金 → 自动任务（走真实 HTTP） ---------- */
+{
+  await login("laoban");
+  const [sc, cj] = await call("GET", "/api/customers?scope=all&q=&page=1");
+  const cust = ((cj && cj.rows) || []).find((c) => Number(c.owner_id) !== 0 && c.owner_name === "张三") || ((cj && cj.rows) || [])[0];
+  check("钩子：找到一个客户用于分配", !!cust, cust ? `#${cust.id} ${cust.name} 负责人 ${cust.owner_name}` : "");
+  if (cust) {
+    const [, uj] = await call("GET", "/api/assignees");
+    const target = ((uj && uj.rows) || []).find((u) => u.name === "王五") || ((uj && uj.rows) || []).find((u) => u.id !== cust.owner_id);
+    const [as] = await call("POST", `/api/customers/${cust.id}/assign`, { owner_id: target ? target.id : 0, reason: "冒烟：自动任务" });
+    check("钩子：分配客户成功", as === 200, `${as}`);
+    const [as2] = await call("POST", `/api/customers/${cust.id}/assign`, { owner_id: target ? target.id : 0, reason: "冒烟：重复分配" });
+    check("钩子：重复分配不报错", as2 === 200, `${as2}`);
+    if (target && pw("wangwu")) {
+      await login("wangwu");
+      const [ts, tj] = await call("GET", "/api/tasks?scope=mine");
+      const mine = ((tj && tj.rows) || []).filter((t) => Number(t.customer_id) === Number(cust.id));
+      check("钩子：新负责人收到「首次跟进」自动任务且只有 1 条", mine.length === 1 && /首次跟进/.test(mine[0].title), `${mine.length} 条`);
+    }
+    await login("laoban");
+    const [ps] = await call("POST", `/api/customers/${cust.id}/payments`, { amount: 1000, kind: "定金", method: "银行转账" });
+    check("钩子：登记定金成功", ps === 200, `${ps}`);
+    const [ts2, tj2] = await call("GET", `/api/tasks?scope=all`);
+    const dep = ((tj2 && tj2.rows) || []).filter((t) => Number(t.customer_id) === Number(cust.id) && /深化/.test(t.title));
+    check("钩子：定金后生成「方案深化」任务且只有 1 条", dep.length === 1, `${dep.length} 条`);
+  }
+}
 
 /* ---------- 关库后直查：日志 / 审计 / 消息 ---------- */
 srv.kill();

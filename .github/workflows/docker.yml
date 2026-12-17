@@ -60,6 +60,12 @@ jobs:
       - run: node scripts/smoke_upload.mjs
       - run: node scripts/smoke_perms3.mjs
       - run: node scripts/smoke_finance2.mjs
+      - run: node scripts/smoke_production.mjs
+      - run: node scripts/smoke_quote_sheets.mjs
+      - run: node scripts/smoke_timeline.mjs
+      - run: node scripts/smoke_channels.mjs
+      - run: node scripts/smoke_schedule.mjs
+      - run: node scripts/smoke_tasks.mjs
       - name: Browser E2E (真实 Chrome 走全流程)
         env:
           CHROME_PATH: /usr/bin/google-chrome

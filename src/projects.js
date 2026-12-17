@@ -251,6 +251,12 @@ export async function projectRoutes(ctx) {
       VALUES(?,?,?,?,?,?,?,?,?,?)`, pr.id, String(b.at || "").slice(0, 10) || now.slice(0, 10), String(b.confirmed_by || "").trim().slice(0, 40) || null,
       result, hasLegacy, legacyNote || null, String(b.photo_key || "").trim() || null, me.id, me.name, now).run();
     await audit(env, me, "project", pr.id, "acceptance", "", result, legacyNote);
+    try { const { spawnAutoTasks } = await import("./tasks.js");
+      const cu = await q("SELECT owner_id,name FROM customers WHERE id=?", pr.customer_id).first();
+      const tdb = { all: async (sql, ...a) => (await q(sql, ...a).all()).results, one: (sql, ...a) => q(sql, ...a).first(), run: (sql, ...a) => q(sql, ...a).run() };
+      await spawnAutoTasks(tdb, "acceptance_done", { owner_id: (cu && cu.owner_id) || me.id, customer_id: pr.customer_id, project_id: pr.id, created_by: me.id,
+        note: `客户「${cu ? cu.name : ""}」已验收（${result}），请检查尾款` }, now);
+    } catch (e) { }
     try { const { emitEvent } = await import("./messaging.js");
       await emitEvent(env, { entity: "project", entity_id: pr.id, project_id: pr.id, customer_id: pr.customer_id,
         actor_id: me.id, actor_name: me.name, actor_role: me.role, action: "acceptance",

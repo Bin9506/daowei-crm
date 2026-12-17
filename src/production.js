@@ -126,6 +126,11 @@ export async function productionRoutes(ctx) {
       "pending", str(b.note, 500) || null, ownerId, me.id, now, now);
     const id = Number(r.meta.last_row_id);
     await audit(env, me, "factory_order", id, "create", "", code, str(b.note, 500));
+    try { const { spawnAutoTasks } = await import("./tasks.js");
+      const now2 = nowCN();
+      await spawnAutoTasks({ all: (sql, ...a) => all(sql, ...a), one: (sql, ...a) => one(sql, ...a), run: (sql, ...a) => run(sql, ...a) },
+        "factory_ordered", { owner_id: ownerId || me.id, customer_id: pr.customer_id, project_id: pid, factory_order_id: id, created_by: me.id, note: `工厂订单 ${code} 已下单（${factory}），请跟踪生产与到货` }, now2);
+    } catch (e) { }
     return json({ ok: true, id, code });
   }
 
@@ -227,6 +232,11 @@ export async function productionRoutes(ctx) {
     if (full && !o.arrived_at) upd.arrived_at = at;
     await run(`UPDATE factory_orders SET ${Object.keys(upd).map((k) => `${k}=?`).join(",")} WHERE id=?`, ...Object.values(upd), id);
     await audit(env, me, "factory_order", id, "arrive", o.status, status, `到货 ${qty}，累计 ${received}/${expected}`);
+    if (full) { try { const { spawnAutoTasks } = await import("./tasks.js");
+      const pr = await one("SELECT owner_id,assignee_id FROM projects WHERE id=?", o.project_id);
+      await spawnAutoTasks({ all: (sql, ...a) => all(sql, ...a), one: (sql, ...a) => one(sql, ...a), run: (sql, ...a) => run(sql, ...a) },
+        "order_arrived", { owner_id: (pr && (pr.assignee_id || pr.owner_id)) || me.id, customer_id: o.customer_id, project_id: o.project_id, factory_order_id: id, created_by: me.id, note: `工厂订单 ${o.code} 已全部到货（${received}），请安排安装` }, now);
+    } catch (e) { } }
     return json({ ok: true, status, received_qty: received, expected_qty: expected });
   }
 
@@ -331,6 +341,11 @@ export async function productionRoutes(ctx) {
     await run(`UPDATE parts SET ${Object.keys(upd).map((k) => `${k}=?`).join(",")} WHERE id=?`, ...Object.values(upd), id);
     await touchOrder(pt.order_id, now);
     await audit(env, me, "part", id, act, pt.status, def.to, reason);
+    if (act === "arrive") { try { const { spawnAutoTasks } = await import("./tasks.js");
+      const pr = await one("SELECT owner_id,assignee_id,customer_id FROM projects WHERE id=?", pt.project_id);
+      await spawnAutoTasks({ all: (sql, ...a) => all(sql, ...a), one: (sql, ...a) => one(sql, ...a), run: (sql, ...a) => run(sql, ...a) },
+        "part_arrived", { owner_id: (pr && (pr.assignee_id || pr.owner_id)) || me.id, customer_id: pr ? pr.customer_id : 0, project_id: pt.project_id, factory_order_id: pt.order_id || 0, created_by: me.id, note: `补件 ${pt.code || ""}（${pt.name}）已到货，请重新安排安装` }, now);
+    } catch (e) { } }
     return json({ ok: true, part: await one("SELECT * FROM parts WHERE id=?", id) });
   }
 

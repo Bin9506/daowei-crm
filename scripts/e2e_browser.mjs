@@ -52,6 +52,8 @@ const cleanup = () => {
     try { srv.kill(); } catch {}
     try { spawnSync("taskkill", ["/PID", String(srv.pid), "/T", "/F"], { encoding: "utf8" }); } catch {}
   }
+  // 可选：KEFLOW_SHOTS=<目录> 时把截图留出来供人工查看
+  if (process.env.KEFLOW_SHOTS) { try { fs.mkdirSync(process.env.KEFLOW_SHOTS, { recursive: true }); for (const f of fs.readdirSync(SHOTS)) fs.copyFileSync(path.join(SHOTS, f), path.join(process.env.KEFLOW_SHOTS, f)); } catch {} }
   for (let i = 0; i < 10; i++) {
     try { fs.rmSync(tmp, { recursive: true, force: true }); return; } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300); }
   }
@@ -411,6 +413,23 @@ async function main() {
   });
 
   /* ---------------- 销售权限 ---------------- */
+  await phase("新模块页面渲染", async () => {
+    if (!(await ev(`S.me && S.me.username`))) await login("laoban", pw("laoban"));
+    await ev(`go('stats')`);
+    await waitFor(`document.querySelector('#chCard') && !document.querySelector('#chCard').innerText.includes('加载中')`, 15000, "渠道分析卡片");
+    check("统计页渲染渠道分析（含费用/成本列）", (await txt("#chCard")).includes("渠道分析"));
+    await ev(`go('warn')`);
+    await waitFor(`document.body.innerText.includes('我的任务') && document.body.innerText.includes('自动任务规则')`, 15000, "任务看板");
+    check("待办页渲染「我的任务」看板与自动任务规则", true);
+    await ev(`go('proj')`);
+    await waitFor(`document.querySelector('#view') && !document.querySelector('#view').innerText.includes('加载中')`, 15000, "订单交付页");
+    await ev(`S.cache.projView='schedule';viewProj($('#view'))`);
+    await waitFor(`document.querySelector('#schBody') && !document.querySelector('#schBody').innerText.includes('加载中')`, 15000, "安装排期");
+    check("订单交付页渲染安装排期日历", (await txt("#schBody")).length > 10);
+    await shot("05-new-sections");
+    await ev(`S.cache.projView='list'`);
+  });
+
   await phase("销售权限", async () => {
     if (!cid) throw new Error("老板流程未产生客户，跳过销售校验");
     await login("zhangsan", pw("zhangsan"));
