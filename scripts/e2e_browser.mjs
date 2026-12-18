@@ -196,6 +196,7 @@ async function main() {
   const RESULT = "E2E 整体验收通过";
   const TODAY = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
   const PLAN_DATE = new Date(Date.now() + 8 * 3600e3 + 3 * 86400e3).toISOString().slice(0, 10);
+const PNG1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
   async function login(u, p) {
     await ev(`showLogin()`);
@@ -333,13 +334,15 @@ async function main() {
 
     // 设计任务
     await ev(`custTab('design')`);
-    await waitFor(`document.querySelector('#modal').innerText.includes('设计任务 · 0')`);
+    // 建档后销售指派方案负责人 → linkage 自动生成「方案设计：客户名」任务（待接单），无需手工再建
+    await waitFor(`document.querySelector('#modal').innerText.includes('设计任务 · 1') && document.querySelector('#modal').innerText.includes('待接单')`, 15000, "指派后自动建设计任务");
+    check("指派方案负责人自动生成设计任务（待接单）", (await txt("#modal")).includes("方案设计：" + CNAME));
     await ev(`openTaskModal(${cid})`);
     await waitFor(`document.querySelector('#tkTitle') && document.querySelector('#tkUser')`);
     await ev(`(()=>{document.querySelector('#tkTitle').value=${JSON.stringify(TITLE)}; return true;})()`);
     await ev(`saveTask(${cid})`);
-    await waitFor(`document.querySelector('#modal').innerText.includes('设计任务 · 1') && document.querySelector('#modal').innerText.includes('待接单')`, 15000);
-    check("设计页签新建设计任务（待接单）", (await txt("#modal")).includes(TITLE));
+    await waitFor(`document.querySelector('#modal').innerText.includes('设计任务 · 2')`, 15000);
+    check("设计页签手工新建设计任务（自动 + 手工 = 2 条）", (await txt("#modal")).includes(TITLE) && (await txt("#modal")).includes("设计任务 · 2"));
     const tid = await ev(`(S.cache.custExtra.tasks.find(t=>t.title===${JSON.stringify(TITLE)})||{}).id||0`);
     for (const [act, label] of [["accept", "已接单"], ["start", "进行中"], ["submit", "待确认"], ["confirm", "已确认"], ["finish", "已完成"]]) {
       await ev(`taskAction(${tid},'${act}')`);
@@ -379,16 +382,33 @@ async function main() {
     const hid = await ev(`(S.cache.proj.handovers||[])[0]?.id||0`);
     check("发起交接（待接收）", !!hid, `接收人=${hoTo}`);
     await ev(`handoverDecide(${hid},'confirm')`);
-    await waitFor(`document.querySelector('#modal').innerText.includes('方案设计中')`, 15000);
+    await waitFor(`document.querySelector('#modal').innerText.includes('深化中')`, 15000);
     const hoText = await txt("#modal");
-    check("接收交接并推进到「方案设计中」", hoText.includes("方案设计中") && hoText.includes("已确认"));
+    check("接收交接并推进到「深化中」", hoText.includes("深化中") && hoText.includes("已确认"));
 
-    // 正常推进一阶
+    // 深化：上传确认图纸（「深化中」阶段要求 drawing）→ 推进到「图纸已确认」
+    await ev(`projTab('draw')`);
+    await waitFor(`document.querySelector('#dwFile')`);
+    await ev(`(()=>{const b=Uint8Array.from(atob(${JSON.stringify(PNG1)}),c=>c.charCodeAt(0));
+      const f=new File([b],'e2e-drawing.png',{type:'image/png'}); const dt=new DataTransfer(); dt.items.add(f);
+      document.querySelector('#dwFile').files=dt.files; document.querySelector('#dwNote').value='E2E 首版确认图'; return true;})()`);
+    await ev(`uploadDrawing()`);
+    await waitFor(`document.querySelector('#modal').innerText.includes('确认图纸 · 当前 V1')`, 15000, "确认图纸 V1");
+    check("深化上传确认图纸（V1）", (await txt("#modal")).includes("E2E 首版确认图"));
+    await ev(`projTab('log')`);
+    await waitFor(`document.querySelector('#modal').innerText.includes('推进到「图纸已确认」')`, 15000);
     await ev(`askAdvance()`);
     await waitFor(`document.querySelector('#adStep')`);
     await ev(`advanceGo()`);
-    await waitFor(`document.querySelector('#modal').innerText.includes('方案已确认')`, 15000);
-    check("推进阶段到「方案已确认」", (await txt("#modal")).includes("方案已确认"));
+    await waitFor(`document.querySelector('#modal').innerText.includes('图纸已确认')`, 15000);
+    check("推进阶段到「图纸已确认」", (await txt("#modal")).includes("图纸已确认"));
+    // 下单 / 到货 / 安装由后端、交付岗位在各自工作台完成（见 smoke_orderflow），此处更正跳阶到「已验收」继续验收结案
+    await ev(`askCorrect()`);
+    await waitFor(`document.querySelector('#coTo')`);
+    await ev(`(()=>{document.querySelector('#coTo').value='accepted'; document.querySelector('#coReason').value='E2E 跳过下单到货安装'; return true;})()`);
+    await ev(`correctGo()`);
+    await waitFor(`document.querySelector('#modal').innerText.includes('已验收')`, 15000);
+    check("更正阶段到「已验收」", (await txt("#modal")).includes("已验收"));
 
     // 安装节点
     await ev(`askNode('install')`);

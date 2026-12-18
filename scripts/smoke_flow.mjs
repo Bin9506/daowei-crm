@@ -31,7 +31,7 @@ const P = { scheme: "pw123456", detail: "pw123456", hw: "pw123456", butler: "pw1
   db.prepare("INSERT INTO settings(k,v) VALUES('role_overrides',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").run(JSON.stringify({
     scheme: { "cust.view_all": 0, "project.create": 1, "project.edit": 1, "project.assign": 1, "project.advance": 1, "project.correct": 1, "project.view_all": 1, "issue.handle": 1 },
     detail: { "cust.view_all": 0, "project.create": 1, "project.edit": 1, "project.assign": 1, "project.advance": 1, "project.correct": 1, "project.drawing": 1, "project.view_all": 1, "issue.handle": 1 },
-    hw:     { "cust.view_all": 0, "project.view_all": 1, "issue.handle": 1, "issue.review": 1 },
+    hw:     { "cust.view_all": 0, "project.view_all": 1, "project.advance": 1, "issue.handle": 1, "issue.review": 1 },
     butler: { "cust.view_all": 0, "project.edit": 1, "project.advance": 1, "project.correct": 1, "project.close": 1, "project.view_all": 1, "issue.handle": 1, "issue.review": 1, "issue.assign": 1 },
   }));
   db.close();
@@ -102,6 +102,21 @@ await loginAs("hw1", P.hw);
 check("后端工作台有到货/五金工单", s === 200 && (j.issues || []).some(i => i.id === autoIssue), `${j?.issues?.length}`);
 [s, j] = await call("GET", "/api/messages/unread");
 check("后端收到到货消息", j.unread >= 1, `unread=${j?.unread}`);
+
+// 后端以自身权限推进 待到货→已到货→待安装（不靠更正权限、不靠管理员代操作）
+[s, j] = await call("GET", `/api/projects/${pid}`);
+check("后端能查看项目且处于待到货", s === 200 && j.project.stage === kOf("待到货"), `${s} ${j?.project?.stage}`);
+[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: kOf("已到货"), note: "第一批到货" });
+check("后端推进到已到货", s === 200, `${s} ${j?.error || ""}`);
+[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: kOf("待安装"), note: "全部到货，交交付" });
+check("后端推进到待安装并自动派交付", s === 200 && j.stage === kOf("待安装"), `${s} ${j?.error || ""}`);
+[s, j] = await call("GET", `/api/projects/${pid}`);
+check("待安装阶段负责人=交付", s === 200 && j.project.stage === kOf("待安装") && Number(j.project.assignee_id) === 71, `assignee=${j?.project?.assignee_id}`);
+// 无「推进阶段」权限的岗位（销售）不能推进
+await login("zhangsan");
+[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: kOf("已安装"), note: "销售越权推进" });
+check("销售无推进权限被拒", s === 403 && /推进阶段/.test(j?.error || ""), `${s} ${j?.error || ""}`);
+await loginAs("butler1", P.butler);
 
 // 管家应收到项目推进待办 + 消息
 await loginAs("butler1", P.butler);

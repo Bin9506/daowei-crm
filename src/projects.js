@@ -55,7 +55,7 @@ export const TEMPLATE_ROLES = [["gm", "总经理"], ["scheme", "方案"], ["deta
 export const ROLE_PRESETS = {
   scheme: { "project.assign": 1, "project.advance": 1, "issue.handle": 1 },
   detail: { "project.assign": 1, "project.advance": 1, "project.drawing": 1, "issue.handle": 1 },
-  hw:     { "issue.handle": 1 },
+  hw:     { "project.advance": 1, "issue.handle": 1 },  // 待到货/已到货阶段由后端推进：缺推进权限会让订单卡在后端、交不到交付
   butler: { "project.assign": 1, "project.advance": 1, "project.edit": 1, "project.close": 1, "issue.assign": 1, "issue.handle": 1, "issue.review": 1, "issue.close": 1, "issue.view_all": 1 },
 };
 

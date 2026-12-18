@@ -50,10 +50,10 @@ const uid = (await call("GET", "/api/me?dash=1"))[1].user.id;
 const pid = j.id;
 
 // === 1. 无已确认交接，普通推进失败 ===
-[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: "scheme", assignee_id: uid });
+[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: "detail", assignee_id: uid });
 check("无交接时普通推进被拒", s === 400 && /交接/.test(j?.error || ""), `${s} ${j?.error || ""}`);
 // 有更正权限可跳过，但须原因
-[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: "scheme", assignee_id: uid });
+[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: "detail", assignee_id: uid });
 check("更正权限无原因也被拒", s === 400, `${s}`);
 
 // === 2. 交接确认后阶段/主责/通知指向接收人 ===
@@ -64,22 +64,22 @@ check("详情返回当前阶段交接清单", Array.isArray(d.stage_checklist) &
 [s, j] = await call("POST", `/api/projects/${pid}/handover`, { to_user_id: 81, items: [{ key: "contract", checked: false }] });
 check("缺必填补不能正式提交", s === 400, `${s}`);
 // 不适用必须填原因
-[s, j] = await call("POST", `/api/projects/${pid}/handover`, { to_user_id: 81, items: [{ key: "contract", na: true }, { key: "address", checked: true }, { key: "payment", checked: true }] });
+[s, j] = await call("POST", `/api/projects/${pid}/handover`, { to_user_id: 81, items: [{ key: "contract", na: true }, { key: "plan", checked: true }, { key: "address", checked: true }, { key: "payment", checked: true }] });
 check("不适用未填原因被拒", s === 400 && /不适用/.test(j?.error || ""), `${s}`);
 // 暂存草稿可保存（有不适用+原因、有缺项）
-[s, j] = await call("POST", `/api/projects/${pid}/handover`, { to_user_id: 81, draft: true, items: [{ key: "contract", na: true, na_reason: "电子合同另行归档" }, { key: "address", checked: false }, { key: "payment", checked: false }] });
+[s, j] = await call("POST", `/api/projects/${pid}/handover`, { to_user_id: 81, draft: true, items: [{ key: "contract", na: true, na_reason: "电子合同另行归档" }, { key: "plan", checked: false }, { key: "address", checked: false }, { key: "payment", checked: false }] });
 const draftId = j.id;
 check("草稿可保存（缺项允许）", s === 200 && draftId, `${s} ${j?.error || ""}`);
 // 草稿补齐后正式提交
-[s, j] = await call("PUT", `/api/projects/${pid}/handover/${draftId}`, { items: [{ key: "contract", na: true, na_reason: "电子合同另行归档" }, { key: "address", checked: true }, { key: "payment", checked: true }] });
+[s, j] = await call("PUT", `/api/projects/${pid}/handover/${draftId}`, { items: [{ key: "contract", na: true, na_reason: "电子合同另行归档" }, { key: "plan", checked: true }, { key: "address", checked: true }, { key: "payment", checked: true }] });
 check("草稿补齐后正式提交", s === 200 && j.status === "pending", `${s} ${j?.status || j?.error}`);
-// 接收人确认 → 阶段推进到 scheme，assignee=接收人(81)，owner 仍为原老板
+// 接收人确认 → 阶段推进到 detail（深化中），assignee=接收人(81)，owner 仍为原老板
 check("方案登录", await loginAs("sch1", T.scheme));
 [s, j] = await call("POST", `/api/projects/${pid}/handover/${draftId}/confirm`, {});
 check("接收人确认交接", s === 200, `${s} ${j?.error || ""}`);
 check("老板登录2", await login("laoban"));
 d = (await call("GET", `/api/projects/${pid}`))[1];
-check("确认后阶段推进到方案设计中", d.project.stage_name === "方案设计中", d.project.stage_name);
+check("确认后阶段推进到深化中", d.project.stage_name === "深化中", d.project.stage_name);
 check("确认后主责/下一步=接收人", d.project.assignee_id === 81, `${d.project.assignee_id}`);
 check("订单负责人 owner 保持不变", d.project.owner_id === uid, `${d.project.owner_id}`);
 [s, j] = await call("GET", "/api/workbench");

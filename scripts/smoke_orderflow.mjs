@@ -59,7 +59,7 @@ check("项目带 stage_due_at", !!d.project.stage_due_at, `${d.project.stage_due
 [s, j] = await call("POST", `/api/projects/${pid}/handover`, { to_user_id: 80, items: [{ key: "contract", checked: false }, { key: "address", checked: false }, { key: "payment", checked: false }] });
 check("缺必填资料不能完成交接", s === 400, `${s} ${j?.error || ""}`);
 // 交接：勾全 -> ok
-[s, j] = await call("POST", `/api/projects/${pid}/handover`, { to_user_id: 80, items: [{ key: "contract", checked: true }, { key: "address", checked: true }, { key: "payment", checked: true }] });
+[s, j] = await call("POST", `/api/projects/${pid}/handover`, { to_user_id: 80, items: [{ key: "contract", checked: true }, { key: "payment", checked: true }, { key: "plan", checked: true }, { key: "address", checked: true }] });
 const hid = j.id;
 check("资料齐全发起交接", s === 200 && hid, `${s} ${j?.error || ""}`);
 
@@ -67,23 +67,29 @@ check("资料齐全发起交接", s === 200 && hid, `${s} ${j?.error || ""}`);
 d = (await call("GET", `/api/projects/${pid}`))[1];
 check("确认前阶段仍是待交接", d.project.stage_name === "待交接", d.project.stage_name);
 
-// 方案登录：确认交接 -> 阶段推进到方案
+// 方案登录：确认交接 -> 阶段推进到深化中
 check("方案登录", await loginAs("plan1", P));
 [s, j] = await call("POST", `/api/projects/${pid}/handover/${hid}/confirm`, {});
 check("接收人确认交接", s === 200, `${s} ${j?.error || ""}`);
 check("老板登录2", await login("laoban"));
 d = (await call("GET", `/api/projects/${pid}`))[1];
-check("确认后阶段推进到方案设计中", d.project.stage_name === "方案设计中", d.project.stage_name);
+check("确认后阶段推进到深化中", d.project.stage_name === "深化中", d.project.stage_name);
 check("交接记录已确认", (d.handovers || []).some((h) => h.status === "confirmed"), JSON.stringify((d.handovers||[]).map(h=>[h.id,h.status])));
 
-// 方案 → 方案已确认（同岗位阶段无清单，直接推进）；方案已确认 → 深化：发起交接再退回
-[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: "scheme_ok", assignee_id: 80, note: "方案确认" });
-check("同岗位阶段直接推进", s === 200, `${s} ${j?.error || ""}`);
-[s, j] = await call("POST", `/api/projects/${pid}/handover`, { to_user_id: 80, items: [{ key: "plan", checked: true }, { key: "quote", checked: true }, { key: "address", checked: true }] });
+// 深化中 → 图纸已确认：同岗位阶段无交接清单，但深化阶段必须先上传确认图纸才能推进
+const [, up] = await call("POST", "/api/upload", { data: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQAY3Y2wAAAAAElFTkSuQmCC" });
+[s, j] = await call("POST", `/api/projects/${pid}/drawings`, { key: up.key, note: "首版" });
+check("深化上传确认图纸", s === 200 && j.version === 1, `${s} ${j?.error || ""}`);
+[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: "drawing_ok", assignee_id: 80, note: "图纸确认" });
+check("同岗位阶段直接推进（需先有确认图纸）", s === 200, `${s} ${j?.error || ""}`);
+// 第二个交接清单阶段是「已验收 → 结案」：跳到已验收后发起交接再退回
+[s, j] = await call("POST", `/api/projects/${pid}/stage`, { to: "accepted", assignee_id: 80, note: "", reason: "测试跳阶到已验收" });
+check("更正权限跳阶到已验收", s === 200, `${s} ${j?.error || ""}`);
+[s, j] = await call("POST", `/api/projects/${pid}/handover`, { to_user_id: 80, items: [{ key: "install", checked: true }, { key: "issues", checked: true }] });
 const hid2 = j.id;
-check("发起第二个交接", s === 200 && hid2, `${s} ${j?.error || ""}`);
-[s, j] = await call("POST", `/api/projects/${pid}/handover/${hid2}/reject`, { reject_note: "缺确认图" });
-check("主管(有更正权)可代为退回=200，普通接收人限制见实现", s === 200, `${s}`);
+check("发起第二个交接（已验收→结案清单）", s === 200 && hid2, `${s} ${j?.error || ""}`);
+[s, j] = await call("POST", `/api/projects/${pid}/handover/${hid2}/reject`, { reject_note: "缺验收资料" });
+check("主管(有更正权)可代为退回=200，普通接收人限制见实现", s === 200, `${s} ${j?.error || ""}`);
 
 // 结案校验：先造欠款（客户 deal_amount > paid），直接跳结案应被欠款/验收拦
 [s, j] = await call("PATCH", "/api/customers/1", { deal_amount: 100000, paid_amount: 70000 });
