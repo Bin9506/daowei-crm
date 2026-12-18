@@ -185,6 +185,8 @@ export async function quoteSheetRoutes(ctx) {
     if (s.status === "confirmed") return bad("报价单已确认");
     if (s.status === "archived") return bad("报价单已归档，不能再确认");
     await run("UPDATE quote_sheets SET status='confirmed',updated_at=? WHERE id=?", nowCN(), s.id);
+    // 客户报价金额 = 最新确认版合计（多版本不累加）
+    await run("UPDATE customers SET quote_amount=?, updated_at=? WHERE id=?", num(s.total_amount), nowCN(), s.customer_id);
     await audit(env, me, "quote_sheet", s.id, "confirm", "draft", "confirmed", s.code);
     return json({ ok: true, id: s.id, status: "confirmed" });
   }

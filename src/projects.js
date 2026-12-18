@@ -4,8 +4,6 @@
 export const DEFAULT_WORKFLOW = {
   stages: [
     { key: "handover",   name: "待交接",     role: "sales",  days: 2 },
-    { key: "scheme",     name: "方案设计中", role: "scheme", days: 5 },
-    { key: "scheme_ok",  name: "方案已确认", role: "scheme", days: 3 },
     { key: "detail",     name: "深化中",     role: "detail", require: "drawing", days: 5 },
     { key: "drawing_ok", name: "图纸已确认", role: "detail", days: 2 },
     { key: "ordered",    name: "已下单",     role: "detail", days: 2 },
@@ -24,16 +22,13 @@ export const DEFAULT_WORKFLOW = {
 
 // 交接清单模板：按现有流程节点，只列系统里真实存在的资料（确认图纸/验收/合同附件），不臆造
 export const HANDOVER_CHECKLISTS = {
+  // 建档后方案即介入、交钱后深化接入：方案与报价在销售环节已完成，交接直接进入深化
   handover: [
     { key: "contract", label: "合同资料", required: true },
-    { key: "address", label: "地址与交期已确认", required: true },
     { key: "payment", label: "收款/定金状态已登记", required: true },
+    { key: "plan", label: "方案及报价已确认", required: true },
+    { key: "address", label: "地址与交期已确认", required: true },
     { key: "legacy", label: "遗留问题已说明", required: false },
-  ],
-  scheme_ok: [
-    { key: "plan", label: "方案已确认", required: true },
-    { key: "quote", label: "报价/预算已确认", required: true },
-    { key: "address", label: "尺寸与交期已核对", required: true },
   ],
   accepted: [
     { key: "install", label: "安装已完成", required: true },

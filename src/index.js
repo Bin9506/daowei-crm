@@ -381,7 +381,10 @@ async function isActiveEmployee(env, uid) {
 }
 
 async function recalc(env, cid) {
-  const q = await one(env, "SELECT COALESCE(SUM(amount),0) v FROM quotes WHERE customer_id=?", cid);
+  // 报价金额：优先取最新一张「已确认」报价单的合计（多版本不累加）；没有报价单时回退旧 quotes 明细合计
+  const sheet = await one(env, "SELECT total_amount FROM quote_sheets WHERE customer_id=? AND status='confirmed' ORDER BY id DESC LIMIT 1", cid);
+  const q = sheet ? { v: Number(sheet.total_amount) || 0 }
+    : await one(env, "SELECT COALESCE(SUM(amount),0) v FROM quotes WHERE customer_id=?", cid);
   const p = await one(env, "SELECT COALESCE(SUM(amount),0) v, COUNT(*) n FROM payments WHERE customer_id=?", cid);
   await run(env, "UPDATE customers SET quote_amount=?, paid_amount=?, updated_at=? WHERE id=?", q.v, p.v, nowCN(), cid);
   return { quote: q.v, paid: p.v, payCount: p.n };

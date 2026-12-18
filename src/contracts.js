@@ -43,6 +43,12 @@ export async function contractRoutes(ctx) {
       WHERE ct.id=? ${sc.sql ? "AND " + sc.sql : ""}`, id, ...sc.args);
   };
   const userExists = async (uid) => !!(await one("SELECT id FROM users WHERE id=?", uid));
+  // 客户成交金额 = 该客户所有生效/变更/完成合同的金额合计（草稿与已取消的不计；同一合同不重复累计）
+  const syncDeal = async (cid) => {
+    if (!cid) return;
+    const r = await one("SELECT COALESCE(SUM(amount),0) v FROM contracts WHERE customer_id=? AND status IN ('active','changed','done')", cid);
+    await run("UPDATE customers SET deal_amount=?, updated_at=? WHERE id=?", num(r && r.v), nowCN(), cid);
+  };
 
   /* ---------- 列表 ---------- */
   if (p === "/contracts" && m === "GET") {
@@ -182,6 +188,7 @@ export async function contractRoutes(ctx) {
     }
     if (!id) return bad("合同编号生成失败，请重试", 500);
     await audit(env, me, "contract", id, "create", c.name, code, "");
+    if (status === "active") await syncDeal(cid);
     return json({ ok: true, id, code, status });
   }
 
@@ -294,6 +301,7 @@ export async function contractRoutes(ctx) {
         JSON.stringify(Object.fromEntries(changed.map((x) => [x.field, x.to]))).slice(0, 300),
         str(b.reason, 200));
     }
+    if (newStatus !== ct.status) await syncDeal(ct.customer_id);
     if (newStatus !== ct.status) {
       await audit(env, me, "contract", id, newStatus === "cancelled" ? "cancel" : "status", ct.status, newStatus,
         newStatus === "cancelled" ? cancelReason : str(b.reason, 200));
